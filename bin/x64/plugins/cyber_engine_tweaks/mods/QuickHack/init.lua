@@ -60,16 +60,20 @@ do
   end
 end
 
--- Hotkeys (not inputs) so every slot can take a combo such as Ctrl+1.
+-- Inputs, not hotkeys: CET hotkeys are swallowed while a game key (M1, W)
+-- is held, so you could not hack while shooting. Inputs always fire; cast on
+-- press, ignore the release.
 local SLOT_KEYS = 18
 local slot = 1
 while slot <= SLOT_KEYS do
   local index = slot
-  local ok, err = pcall(registerHotkey, "QuickHackSlot" .. index, "Quickhack " .. index, function()
-    Cast.tryCast(index)
+  local ok, err = pcall(registerInput, "QuickHackSlot" .. index, "Quickhack " .. index, function(pressed)
+    if pressed then
+      Cast.tryCast(index)
+    end
   end)
   if not ok then
-    print("QuickHack: registerHotkey failed: " .. tostring(err))
+    print("QuickHack: registerInput failed: " .. tostring(err))
     break
   end
   slot = slot + 1
@@ -83,7 +87,7 @@ registerForEvent("onInit", function()
   Cast.install()
   Target.install()
   Hud.install()
-  print("QuickHack ready build 96")
+  print("QuickHack ready build 97")
 end)
 
 registerForEvent("onOverlayOpen", function()
