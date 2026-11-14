@@ -41,7 +41,12 @@ local function create()
   end
 
   local function meter(name, filled, suffix, width)
-    return "    " .. pad(name, 5) .. " " .. bar(filled, width) .. "  " .. suffix
+    -- Never cut a label: a long one ("spread") just nudges its bar right.
+    local label = tostring(name or "")
+    if #label < 5 then
+      label = pad(label, 5)
+    end
+    return "    " .. label .. " " .. bar(filled, width) .. "  " .. suffix
   end
 
   local function hexrow(base, zeros)

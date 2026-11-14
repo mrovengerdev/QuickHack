@@ -87,7 +87,7 @@ registerForEvent("onInit", function()
   Cast.install()
   Target.install()
   Hud.install()
-  print("QuickHack ready build 97")
+  print("QuickHack ready build 98")
 end)
 
 registerForEvent("onOverlayOpen", function()
