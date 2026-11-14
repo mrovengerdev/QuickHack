@@ -383,6 +383,47 @@ public class QuickHackIcons extends IScriptable {
 }
 
 public class QuickHackCast extends IScriptable {
+  // Same checks the game's own scanner list uses to lock a hack, done here in
+  // redscript because Lua reads of m_cooldownTweak/m_inactiveReason come back
+  // empty. "" means usable; anything else is the localized reason.
+  public final static func LockReason(command: ref<QuickhackData>) -> String {
+    let player: ref<GameObject>;
+    let sAction: ref<ScriptableDeviceAction>;
+    let reason: String;
+    if !IsDefined(command) || command.m_noQuickhackData {
+      return "";
+    };
+    if command.m_isLocked {
+      reason = command.m_inactiveReason;
+      if StrLen(reason) == 0 {
+        return "LOCKED";
+      };
+      return GetLocalizedText(reason);
+    };
+    player = GetPlayer(GetGameInstance());
+    if IsDefined(player) && TDBID.IsValid(command.m_cooldownTweak) && StatusEffectSystem.ObjectHasStatusEffect(player, command.m_cooldownTweak) {
+      return "COOLDOWN";
+    };
+    if !IsDefined(command.m_action) {
+      return "BLOCKED";
+    };
+    if command.m_action.IsInactive() {
+      sAction = command.m_action as ScriptableDeviceAction;
+      if IsDefined(sAction) && StrLen(sAction.GetInactiveReason()) > 0 {
+        return GetLocalizedText(sAction.GetInactiveReason());
+      };
+      return "BLOCKED";
+    };
+    return "";
+  }
+
+  public final static func DebugStatus(command: ref<QuickhackData>) -> String {
+    if !IsDefined(command) {
+      return "nil";
+    };
+    return "locked=" + BoolToString(command.m_isLocked) + " reason=" + command.m_inactiveReason + " cd=" + FloatToString(command.m_cooldown) + " tweak=" + TDBID.ToStringDEBUG(command.m_cooldownTweak) + " action=" + BoolToString(IsDefined(command.m_action));
+  }
+
   public final static func Execute(player: ref<GameObject>, command: ref<QuickhackData>) -> Bool {
     let cmd: ref<QuickSlotCommandUsed>;
     if !IsDefined(player) || !IsDefined(command) || command.m_noQuickhackData || command.m_isLocked || !IsDefined(command.m_action) {

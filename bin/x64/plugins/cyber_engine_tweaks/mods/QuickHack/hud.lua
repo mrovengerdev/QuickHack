@@ -567,6 +567,27 @@ local function lockState(command)
   if command == nil then
     return false, nil
   end
+  -- Prefer the redscript check: it sees the cooldown buff and the action's own
+  -- inactive state, which Lua reads miss.
+  local okReds, redsReason = pcall(function()
+    return QuickHackCast.LockReason(command)
+  end)
+  if okReds and type(redsReason) == "string" then
+    pcall(function()
+      local title = tostring(optionText(command))
+      local key = title .. "|reds|" .. redsReason
+      if not seenStatus[key] then
+        seenStatus[key] = true
+        local dbg = "?"
+        pcall(function() dbg = tostring(QuickHackCast.DebugStatus(command)) end)
+        print("QuickHack: status " .. title .. " block=" .. (redsReason ~= "" and redsReason or "none") .. " " .. dbg)
+      end
+    end)
+    if redsReason ~= "" then
+      return true, redsReason
+    end
+    return false, nil
+  end
   local okLock, isLocked = pcall(function()
     return command.m_isLocked == true
   end)
