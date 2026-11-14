@@ -98,7 +98,14 @@ function Cast.tryCast(slotIndex)
     bail(slotIndex, "no quickhack data")
     return
   end
-  if command.m_isLocked then
+  local locked, lockReason = command.m_isLocked == true, nil
+  pcall(function()
+    local Hud = require("hud")
+    if type(Hud) == "table" and type(Hud.lockState) == "function" then
+      locked, lockReason = Hud.lockState(command)
+    end
+  end)
+  if locked then
     bail(slotIndex, "locked")
     notify(slotIndex, false)
     -- Locked for a RAM shortage gets the RAM-fail output; anything else
@@ -115,7 +122,7 @@ function Cast.tryCast(slotIndex)
       if denied and type(streamMod.pushFail) == "function" then
         streamMod.pushFail(command, available, cost)
       elseif type(streamMod.pushBlocked) == "function" then
-        streamMod.pushBlocked(command)
+        streamMod.pushBlocked(command, lockReason)
       end
     end)
     return

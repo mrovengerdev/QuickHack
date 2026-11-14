@@ -762,7 +762,6 @@ local function create()
       a = c
     end
     local short = c - a
-    local WIDTH = 32
     local base = math.random(0x10001000, 0x7FFF0000)
     base = base - (base % 16)
     local hex = function(n) return string.format("0x%08X", n) end
@@ -772,30 +771,49 @@ local function create()
       "  running...",
       "  ram alloc",
     }
-    -- One line per RAM unit of cost. A fractional unit of RAM partly fills
-    -- the first missing line. Very large costs fold the tail into one line.
-    local MAX_ROWS = 12
-    local shown = c
-    if shown > MAX_ROWS then
-      shown = MAX_ROWS
-    end
+    -- One cell per RAM unit of cost. A fractional unit of RAM partly fills
+    -- the first missing cell. Long costs switch to two columns with shorter
+    -- bars; anything past that folds into one "+N more" line.
     local partial = have - math.floor(have)
-    local i = 0
-    while i < shown do
+    local function cell(i, width)
       local filled = 0
       local mark = "[XX]"
       if i < a then
-        filled = WIDTH
+        filled = width
         mark = "[OK]"
       elseif i == a and partial > 0 then
-        filled = math.floor(WIDTH * partial)
+        filled = math.floor(width * partial)
       end
-      lines[#lines + 1] = "    " .. hex(base + i) .. " [" .. string.rep("#", filled) .. string.rep(".", WIDTH - filled) .. "] " .. mark
-      i = i + 1
+      return hex(base + i) .. " [" .. string.rep("#", filled) .. string.rep(".", width - filled) .. "] " .. mark
     end
-    if c > shown then
-      local more = "    .. +" .. tostring(c - shown) .. " more"
-      lines[#lines + 1] = more .. string.rep(" ", 16 + WIDTH + 2 - #more) .. "[XX]"
+    local ONE_COL_ROWS = 8
+    local TWO_COL_ROWS = 12
+    if c <= ONE_COL_ROWS then
+      local i = 0
+      while i < c do
+        lines[#lines + 1] = "    " .. cell(i, 16)
+        i = i + 1
+      end
+    else
+      local shown = c
+      if shown > TWO_COL_ROWS * 2 then
+        shown = TWO_COL_ROWS * 2
+      end
+      local rows = math.ceil(shown / 2)
+      local r = 0
+      while r < rows do
+        local line = "    " .. cell(r, 8)
+        if r + rows < shown then
+          line = line .. "   " .. cell(r + rows, 8)
+        end
+        lines[#lines + 1] = line
+        r = r + 1
+      end
+      if c > shown then
+        local more = "    .. +" .. tostring(c - shown) .. " more"
+        local width = 4 + (10 + 2 + 8 + 2 + 4) * 2 + 3
+        lines[#lines + 1] = more .. string.rep(" ", width - 4 - #more) .. "[XX]"
+      end
     end
     lines[#lines + 1] = "  >>> FATAL  INSUFFICIENT RAM ALLOCATED"
     lines[#lines + 1] = "  >>> cost " .. tostring(c) .. "U   have " .. tostring(a) .. "U   short " .. tostring(short) .. "U"

@@ -542,23 +542,62 @@ local seenLockReasons = {}
 -- The game's own quickhack list (the same data the scanner wheel uses) marks a
 -- hack unusable with m_isLocked and says why in m_inactiveReason: cooldown,
 -- already uploading, not enough RAM, and so on. Red whenever it does.
-local function gameLocked(command)
-  local ok, locked = pcall(function()
+local seenStatus = {}
+
+-- Spamming a hack like Ping leaves m_isLocked false in the list we read; the
+-- game only refuses it because the hack's own cooldown effect is still on the
+-- player. Check that effect too (same HasStatusEffect call the Overclock check
+-- uses). Returns locked, reason.
+local function cooldownActive(command)
+  local ok, active = pcall(function()
+    local id = command.m_cooldownTweak
+    if id == nil or not TDBID.IsValid(id) then
+      return false
+    end
+    local player = Game.GetPlayer()
+    if player == nil then
+      return false
+    end
+    return Game.GetStatusEffectSystem():HasStatusEffect(player:GetEntityID(), id)
+  end)
+  return ok and active == true
+end
+
+local function lockState(command)
+  if command == nil then
+    return false, nil
+  end
+  local okLock, isLocked = pcall(function()
     return command.m_isLocked == true
   end)
-  if not ok or not locked then
-    return false
-  end
+  isLocked = okLock and isLocked
+  local onCooldown = cooldownActive(command)
   pcall(function()
-    local reason = tostring(command.m_inactiveReason)
     local title = tostring(optionText(command))
-    local key = title .. "|" .. reason
-    if not seenLockReasons[key] then
-      seenLockReasons[key] = true
-      print("QuickHack: locked " .. title .. " reason " .. reason)
+    local key = title .. "|" .. tostring(isLocked) .. "|" .. tostring(onCooldown)
+    if not seenStatus[key] then
+      seenStatus[key] = true
+      local cd = "?"
+      pcall(function() cd = tostring(command.m_cooldown) end)
+      local tweak = "?"
+      pcall(function() tweak = TDBID.ToStringDEBUG(command.m_cooldownTweak) end)
+      print("QuickHack: status " .. title .. " locked=" .. tostring(isLocked) .. " reason=" .. tostring(command.m_inactiveReason) .. " cooldown=" .. tostring(onCooldown) .. " cd=" .. cd .. " tweak=" .. tostring(tweak))
     end
   end)
-  return true
+  if isLocked then
+    local reason = nil
+    pcall(function() reason = tostring(command.m_inactiveReason) end)
+    return true, reason
+  end
+  if onCooldown then
+    return true, "COOLDOWN"
+  end
+  return false, nil
+end
+
+local function gameLocked(command)
+  local locked = lockState(command)
+  return locked
 end
 
 local function paintRam(slot, command)
@@ -1007,6 +1046,10 @@ function Hud.setScale(scale)
     layoutBar()
     lastGen = -1
   end
+end
+
+function Hud.lockState(command)
+  return lockState(command)
 end
 
 function Hud.canAfford(command)

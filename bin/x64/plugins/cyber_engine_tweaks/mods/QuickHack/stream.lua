@@ -8,14 +8,14 @@ local WIDTH = 720
 local CHARS_PER_SEC = 1500
 local MIN_CPS = 80
 local MAX_CPS = 5000
-local SCROLL_PX_PER_SEC = 18
+local SCROLL_PX_PER_SEC = 80
 local MIN_SCROLL = 4
 local MAX_SCROLL = 500
 local BAR_SCALE = 1.0
 local MIN_SCALE = 0.70
 local MAX_SCALE = 1.50
 local CFG = "bin/x64/plugins/cyber_engine_tweaks/mods/QuickHack/stream.cfg"
-local CFG_VER = 3
+local CFG_VER = 4
 local FONT = "base\\gameplay\\gui\\fonts\\industry\\industry.inkfontfamily"
 
 local color = { r = 1.5, g = 0.0, b = 0.0 }
@@ -100,7 +100,8 @@ local function loadCfg()
     CHARS_PER_SEC = clamp(tonumber(s) or CHARS_PER_SEC, MIN_CPS, MAX_CPS)
   end
   local scroll = string.match(text or "", "scroll=([%d%.]+)")
-  if scroll ~= nil then
+  -- v4 raised the default scroll to 80; older saves pick up the new default once.
+  if scroll ~= nil and tonumber(ver) >= 4 then
     SCROLL_PX_PER_SEC = clamp(tonumber(scroll) or SCROLL_PX_PER_SEC, MIN_SCROLL, MAX_SCROLL)
   end
   local scale = string.match(text or "", "scale=([%d%.]+)")
@@ -381,12 +382,16 @@ local function blockedReason(command)
   return ""
 end
 
-function Stream.pushBlocked(command)
+function Stream.pushBlocked(command, override)
   if not streamOn or command == nil or writeBlockedScript == nil then
     return
   end
   local ok, lines = pcall(function()
-    return writeBlockedScript(titleOf(command), blockedReason(command))
+    local why = blockedReason(command)
+    if type(override) == "string" and override ~= "" and (why == "" or why == "nil") then
+      why = override
+    end
+    return writeBlockedScript(titleOf(command), why)
   end)
   if not ok or type(lines) ~= "table" or #lines < 1 then
     return
