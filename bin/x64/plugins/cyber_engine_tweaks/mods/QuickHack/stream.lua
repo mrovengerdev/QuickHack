@@ -242,6 +242,8 @@ end
 local writeScript
 local writeFailScript
 local writeBlockedScript
+local writeBatchScript
+local isKnownTitle
 do
   local function asWriter(ok, result)
     if not ok then
@@ -256,6 +258,12 @@ do
       end
       if type(result.writeBlocked) == "function" then
         writeBlockedScript = result.writeBlocked
+      end
+      if type(result.writeBatch) == "function" then
+        writeBatchScript = result.writeBatch
+      end
+      if type(result.isKnown) == "function" then
+        isKnownTitle = result.isKnown
       end
       return result.write
     end
@@ -301,8 +309,76 @@ do
   end
 end
 
+local REDACTED = "[REDACTED]"
+
+-- Optional support for Quickhack Batch Uploader: its scanner rows carry a
+-- QHBM_ComboID. Reading the field fails harmlessly when that mod is absent.
+local function isBatch(command)
+  local ok, id = pcall(function()
+    return command.QHBM_ComboID
+  end)
+  return ok and asText(id) ~= ""
+end
+
+-- Hacks we can't identify (other mods, batches, unreadable titles) print as
+-- [REDACTED] in every stream: success, RAM fail and blocked.
+local function streamTitle(command)
+  if command == nil or isBatch(command) then
+    return REDACTED
+  end
+  local title = titleOf(command)
+  if title == "quickhack" then
+    return REDACTED
+  end
+  if isKnownTitle ~= nil then
+    local ok, known = pcall(isKnownTitle, title)
+    if ok and known == false then
+      return REDACTED
+    end
+  end
+  return title
+end
+
+local function batchSteps(command)
+  local steps = {}
+  local desc = ""
+  pcall(function()
+    desc = asText(command.m_description)
+  end)
+  for line in (desc .. "\n"):gmatch("([^\n]*)\n") do
+    local name = line:match("^%s*%d+%.%s*(.-)%s*$")
+    if name ~= nil then
+      name = name:gsub("%s*%b()$", "")
+      if name == "" or name == "Unknown quickhack" then
+        name = REDACTED
+      end
+      steps[#steps + 1] = name
+    end
+  end
+  return steps
+end
+
+local function batchCost(command)
+  local ok, cost = pcall(function()
+    return QuickHackIcons.CostOf(command)
+  end)
+  if ok and tonumber(tostring(cost)) ~= nil then
+    return tonumber(tostring(cost))
+  end
+  local okRaw, raw = pcall(function()
+    return command.m_cost
+  end)
+  if okRaw then
+    return tonumber(tostring(raw))
+  end
+  return nil
+end
+
 local function scriptFor(command)
-  return writeScript(titleOf(command))
+  if writeBatchScript ~= nil and isBatch(command) then
+    return writeBatchScript(batchSteps(command), batchCost(command))
+  end
+  return writeScript(streamTitle(command))
 end
 
 local function ensure()
@@ -391,7 +467,7 @@ function Stream.pushBlocked(command, override)
     if type(override) == "string" and override ~= "" and (why == "" or why == "nil") then
       why = override
     end
-    return writeBlockedScript(titleOf(command), why)
+    return writeBlockedScript(streamTitle(command), why)
   end)
   if not ok or type(lines) ~= "table" or #lines < 1 then
     return
@@ -408,7 +484,7 @@ function Stream.pushFail(command, available, cost)
     return
   end
   local ok, lines = pcall(function()
-    return writeFailScript(titleOf(command), available, cost)
+    return writeFailScript(streamTitle(command), available, cost)
   end)
   if not ok or type(lines) ~= "table" or #lines < 1 then
     return

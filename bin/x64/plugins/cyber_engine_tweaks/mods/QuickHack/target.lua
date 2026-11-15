@@ -263,6 +263,42 @@ local function resolveHackable(entity)
   end
   return entity
 end
+-- Optional support for Quickhack Batch Uploader (Nexus 34690). When that mod
+-- is installed, ask it to build its batch rows for this NPC, exactly as it
+-- does for the scanner wheel, and add them after the normal hacks. Without
+-- the mod this does nothing.
+local batchErrors = {}
+local function appendBatches(entity, filled, list)
+  local okCls, scanner = pcall(function()
+    return QHBM_BatchScanner
+  end)
+  if not okCls or scanner == nil then
+    return
+  end
+  local ok, err = pcall(function()
+    local defs = Game.GetPlayer().QHBM_Definitions
+    if defs == nil then
+      return
+    end
+    for i = 1, #defs do
+      local def = defs[i]
+      if def ~= nil and def.enabled then
+        local row = QHBM_BatchScanner.BuildRow(filled, entity, def)
+        if row ~= nil then
+          list[#list + 1] = row
+        end
+      end
+    end
+  end)
+  if not ok then
+    local msg = tostring(err)
+    if not batchErrors[msg] then
+      batchErrors[msg] = true
+      print("QuickHack: batch rows failed: " .. msg)
+    end
+  end
+end
+
 local function fillList(entity)
   local ok, filled = pcall(function()
     return entity:QuickHack_FillCommands()
@@ -278,6 +314,9 @@ local function fillList(entity)
   local list = copyCommands(filled)
   if #list == 0 then
     return nil, "empty"
+  end
+  if kindOf(entity) == "puppet" then
+    appendBatches(entity, filled, list)
   end
   return list, nil
 end

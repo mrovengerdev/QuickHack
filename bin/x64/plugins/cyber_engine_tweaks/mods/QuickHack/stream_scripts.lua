@@ -858,7 +858,74 @@ local function create()
     return variants[math.random(1, #variants)](title)
   end
 
-  return { write = write, writeFail = writeFail, writeBlocked = writeBlocked }
+  -- Vanilla hacks that have no dedicated script family but are still ours to
+  -- name. Anything else that falls through to "generic" came from another mod.
+  local KNOWN_GENERIC = {
+    "friendly", "cyberpsychosis", "system collapse", "blackwall", "turn off",
+    "turn on", "disable", "remote breach", "bait", "madness", "crash",
+    "accelerate", "steer", "self-destruct", "breach",
+  }
+
+  local function isKnown(title)
+    local t = string.lower(tostring(title or ""))
+    if t == "" or t == "quickhack" then
+      return false
+    end
+    if familyOf(t) ~= "generic" then
+      return true
+    end
+    local i = 1
+    while i <= #KNOWN_GENERIC do
+      if string.find(t, KNOWN_GENERIC[i], 1, true) then
+        return true
+      end
+      i = i + 1
+    end
+    return false
+  end
+
+  -- A batch from another mod: one QUEUED line per step with its real name
+  -- (or [REDACTED] when the name could not be read), then the total RAM.
+  local function writeBatch(steps, cost)
+    steps = steps or {}
+    local n = #steps
+    local lines = {
+      "  $ qh exec [REDACTED] --at " .. mem(),
+      "  running... batch " .. tostring(n) .. (n == 1 and " step" or " steps"),
+    }
+    local shown = n
+    if shown > 10 then
+      shown = 9
+    end
+    local i = 1
+    while i <= shown do
+      local name = string.upper(tostring(steps[i] or "[REDACTED]"))
+      if #name > 22 then
+        name = string.sub(name, 1, 22)
+      end
+      lines[#lines + 1] = "    " .. string.format("%02d", i) .. "  " .. pad(name, 22) .. " " .. bar(16, 16) .. "  QUEUED"
+      i = i + 1
+    end
+    if n > shown then
+      lines[#lines + 1] = "    ..  " .. pad("+" .. tostring(n - shown) .. " more", 22) .. " " .. bar(16, 16) .. "  QUEUED"
+    end
+    local ram = "?"
+    if type(cost) == "number" then
+      ram = tostring(math.floor(cost + 0.001)) .. "U"
+    end
+    lines[#lines + 1] = "    " .. pad("ram", 26) .. " " .. bar(16, 16) .. "  " .. ram
+    lines[#lines + 1] = "  >>> BATCH UPLOADED"
+    lines[#lines + 1] = "  $"
+    return lines
+  end
+
+  return {
+    write = write,
+    writeFail = writeFail,
+    writeBlocked = writeBlocked,
+    writeBatch = writeBatch,
+    isKnown = isKnown,
+  }
 end
 
 return create()
