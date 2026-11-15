@@ -890,10 +890,55 @@ local function create()
     return false
   end
 
+  -- Unidentified hacks (other mods, batches): Maxwell's approved variant A.
+  -- Every address and byte stays masked.
+  local function writeRedacted()
+    local masked = "  0x########  ## ## ## ## ## ## ## ##"
+    return {
+      "  $ qh exec [REDACTED] --at 0x########",
+      "  id       UNRECOGNIZED   sig ILLEGIBLE",
+      masked,
+      masked,
+      masked,
+      "  bits     [################]  4096/4096",
+      "  >> packet 01  [################] sent",
+      "  >> packet 02  [################] sent",
+      "  >> packet 03  [################] sent",
+      "  >>> FOREIGN CODE EXECUTED",
+      "  >>> exit 0",
+    }
+  end
+
+  -- RAM-fail and blocked output for [REDACTED] hacks keeps the approved
+  -- layout but masks every address.
+  local function mask(lines)
+    for i = 1, #lines do
+      lines[i] = string.gsub(lines[i], "0x%x%x%x%x%x%x%x%x", "0x########")
+    end
+    return lines
+  end
+
+  local function failOut(title, available, cost)
+    local lines = writeFail(title, available, cost)
+    if title == "[REDACTED]" then
+      lines = mask(lines)
+    end
+    return lines
+  end
+
+  local function blockedOut(title, reason)
+    local lines = writeBlocked(title, reason)
+    if title == "[REDACTED]" then
+      lines = mask(lines)
+    end
+    return lines
+  end
+
   return {
+    writeRedacted = writeRedacted,
     write = write,
-    writeFail = writeFail,
-    writeBlocked = writeBlocked,
+    writeFail = failOut,
+    writeBlocked = blockedOut,
     isKnown = isKnown,
   }
 end

@@ -243,6 +243,7 @@ local writeScript
 local writeFailScript
 local writeBlockedScript
 local isKnownTitle
+local writeRedactedScript
 do
   local function asWriter(ok, result)
     if not ok then
@@ -260,6 +261,9 @@ do
       end
       if type(result.isKnown) == "function" then
         isKnownTitle = result.isKnown
+      end
+      if type(result.writeRedacted) == "function" then
+        writeRedactedScript = result.writeRedacted
       end
       return result.write
     end
@@ -335,96 +339,13 @@ local function streamTitle(command)
   return title
 end
 
-local function stepName(action)
-  local name = ""
-  pcall(function()
-    local caption = action:GetObjectActionRecord():ObjectActionUI():Caption()
-    local okLoc, loc = pcall(function()
-      return GetLocalizedTextByKey(caption)
-    end)
-    if okLoc then
-      name = asText(loc)
-    end
-    if name == "" then
-      name = localize("LocKey#" .. NameToString(caption))
-    end
-  end)
-  if name == "" or name == "None" then
-    return nil
-  end
-  return name
-end
-
--- Step names of a batch. First from the batch action's own step list, then
--- from the numbered lines the batch mod writes into the description.
--- A step whose name can't be read stays nil (printed as [REDACTED]).
-local stepsPrinted = false
-local function batchSteps(command)
-  local steps = {}
-  pcall(function()
-    local list = command.m_action.steps
-    for i = 1, #list do
-      steps[i] = stepName(list[i]) or false
-    end
-  end)
-  if #steps == 0 then
-    local desc = ""
-    pcall(function()
-      desc = asText(command.m_description)
-    end)
-    desc = string.gsub(desc, "\\n", "\n")
-    for line in (desc .. "\n"):gmatch("([^\n]*)\n") do
-      local name = line:match("^%s*%d+%.%s*(.-)%s*$")
-      if name ~= nil then
-        name = name:gsub("%s*%b()$", "")
-        if name == "" or name == "Unknown quickhack" then
-          name = false
-        end
-        steps[#steps + 1] = name
-      end
-    end
-  end
-  if #steps == 0 and not stepsPrinted then
-    stepsPrinted = true
-    print("QuickHack: batch steps unreadable")
-  end
-  return steps
-end
-
-local function knownOrRedacted(name)
-  if not name then
-    return REDACTED
-  end
-  if isKnownTitle ~= nil then
-    local ok, known = pcall(isKnownTitle, name)
-    if ok and known == false then
-      return REDACTED
-    end
-  end
-  return name
-end
-
--- Returns a list of scripts. A batch with readable steps gets a two-line
--- header, then each step's normal stream; otherwise one [REDACTED] stream.
+-- Batches and unidentified hacks print the single [REDACTED] stream.
 local function scriptsFor(command)
-  if isBatch(command) then
-    local steps = batchSteps(command)
-    if #steps == 0 then
-      return { writeScript(REDACTED) }
-    end
-    local n = #steps
-    local out = {
-      {
-        "  $ qh batch [REDACTED] --steps " .. tostring(n),
-        "  >>> BATCH OF " .. tostring(n) .. " INITIATING",
-      },
-    }
-    for i = 1, n do
-      out[#out + 1] = writeScript(knownOrRedacted(steps[i]))
-    end
-    return out
+  local title = streamTitle(command)
+  if title == REDACTED and writeRedactedScript ~= nil then
+    return { writeRedactedScript() }
   end
-  return { writeScript(streamTitle(command)) }
+  return { writeScript(title) }
 end
 
 local function ensure()
