@@ -553,11 +553,13 @@ function Stream.tick(dt)
       active = nil
       break
     end
-    local current = jobs[#jobs]
-    if current == nil or current.text ~= line then
+    -- Start a new row once per script line, so identical lines in a row
+    -- (masked hex rows, repeated meters) each get their own row.
+    if active.pushed ~= active.index then
       pushLine(line)
-      current = jobs[#jobs]
+      active.pushed = active.index
     end
+    local current = jobs[#jobs]
     local need = #line - current.shown
     if need < 1 then
       need = 1
