@@ -242,7 +242,6 @@ end
 local writeScript
 local writeFailScript
 local writeBlockedScript
-local writeBatchScript
 local isKnownTitle
 do
   local function asWriter(ok, result)
@@ -258,9 +257,6 @@ do
       end
       if type(result.writeBlocked) == "function" then
         writeBlockedScript = result.writeBlocked
-      end
-      if type(result.writeBatch) == "function" then
-        writeBatchScript = result.writeBatch
       end
       if type(result.isKnown) == "function" then
         isKnownTitle = result.isKnown
@@ -339,46 +335,96 @@ local function streamTitle(command)
   return title
 end
 
+local function stepName(action)
+  local name = ""
+  pcall(function()
+    local caption = action:GetObjectActionRecord():ObjectActionUI():Caption()
+    local okLoc, loc = pcall(function()
+      return GetLocalizedTextByKey(caption)
+    end)
+    if okLoc then
+      name = asText(loc)
+    end
+    if name == "" then
+      name = localize("LocKey#" .. NameToString(caption))
+    end
+  end)
+  if name == "" or name == "None" then
+    return nil
+  end
+  return name
+end
+
+-- Step names of a batch. First from the batch action's own step list, then
+-- from the numbered lines the batch mod writes into the description.
+-- A step whose name can't be read stays nil (printed as [REDACTED]).
+local stepsPrinted = false
 local function batchSteps(command)
   local steps = {}
-  local desc = ""
   pcall(function()
-    desc = asText(command.m_description)
-  end)
-  for line in (desc .. "\n"):gmatch("([^\n]*)\n") do
-    local name = line:match("^%s*%d+%.%s*(.-)%s*$")
-    if name ~= nil then
-      name = name:gsub("%s*%b()$", "")
-      if name == "" or name == "Unknown quickhack" then
-        name = REDACTED
-      end
-      steps[#steps + 1] = name
+    local list = command.m_action.steps
+    for i = 1, #list do
+      steps[i] = stepName(list[i]) or false
     end
+  end)
+  if #steps == 0 then
+    local desc = ""
+    pcall(function()
+      desc = asText(command.m_description)
+    end)
+    desc = string.gsub(desc, "\\n", "\n")
+    for line in (desc .. "\n"):gmatch("([^\n]*)\n") do
+      local name = line:match("^%s*%d+%.%s*(.-)%s*$")
+      if name ~= nil then
+        name = name:gsub("%s*%b()$", "")
+        if name == "" or name == "Unknown quickhack" then
+          name = false
+        end
+        steps[#steps + 1] = name
+      end
+    end
+  end
+  if #steps == 0 and not stepsPrinted then
+    stepsPrinted = true
+    print("QuickHack: batch steps unreadable")
   end
   return steps
 end
 
-local function batchCost(command)
-  local ok, cost = pcall(function()
-    return QuickHackIcons.CostOf(command)
-  end)
-  if ok and tonumber(tostring(cost)) ~= nil then
-    return tonumber(tostring(cost))
+local function knownOrRedacted(name)
+  if not name then
+    return REDACTED
   end
-  local okRaw, raw = pcall(function()
-    return command.m_cost
-  end)
-  if okRaw then
-    return tonumber(tostring(raw))
+  if isKnownTitle ~= nil then
+    local ok, known = pcall(isKnownTitle, name)
+    if ok and known == false then
+      return REDACTED
+    end
   end
-  return nil
+  return name
 end
 
-local function scriptFor(command)
-  if writeBatchScript ~= nil and isBatch(command) then
-    return writeBatchScript(batchSteps(command), batchCost(command))
+-- Returns a list of scripts. A batch with readable steps gets a two-line
+-- header, then each step's normal stream; otherwise one [REDACTED] stream.
+local function scriptsFor(command)
+  if isBatch(command) then
+    local steps = batchSteps(command)
+    if #steps == 0 then
+      return { writeScript(REDACTED) }
+    end
+    local n = #steps
+    local out = {
+      {
+        "  $ qh batch [REDACTED] --steps " .. tostring(n),
+        "  >>> BATCH OF " .. tostring(n) .. " INITIATING",
+      },
+    }
+    for i = 1, n do
+      out[#out + 1] = writeScript(knownOrRedacted(steps[i]))
+    end
+    return out
   end
-  return writeScript(streamTitle(command))
+  return { writeScript(streamTitle(command)) }
 end
 
 local function ensure()
@@ -500,19 +546,24 @@ function Stream.push(command)
   if not streamOn or command == nil then
     return
   end
-  local ok, lines = pcall(scriptFor, command)
-  if not ok or type(lines) ~= "table" or #lines < 1 then
+  local ok, scripts = pcall(scriptsFor, command)
+  if not ok or type(scripts) ~= "table" or #scripts < 1 then
     if not scriptErrorPrinted then
       scriptErrorPrinted = true
-      print("QuickHack: stream script failed: " .. tostring(lines))
+      print("QuickHack: stream script failed: " .. tostring(scripts))
     end
     return
   end
-  if active == nil then
-    active = { lines = lines, index = 1 }
-    return
+  for i = 1, #scripts do
+    local lines = scripts[i]
+    if type(lines) == "table" and #lines > 0 then
+      if active == nil then
+        active = { lines = lines, index = 1 }
+      else
+        queue[#queue + 1] = lines
+      end
+    end
   end
-  queue[#queue + 1] = lines
 end
 
 local function placeRows()

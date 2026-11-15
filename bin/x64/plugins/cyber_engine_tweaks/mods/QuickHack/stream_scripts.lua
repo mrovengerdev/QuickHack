@@ -692,18 +692,24 @@ local function create()
 
   add("generic", function(title)
     return script(title, {
+      "    link  handshake " .. mem() .. " <-> " .. mem(),
+      "    pkt   >> " .. word() .. word() .. " " .. word() .. word() .. " " .. word() .. word() .. " " .. word() .. word(),
+      "    pkt   << " .. word() .. word() .. " " .. word() .. word() .. "  ACK",
       meter("job", 16, "DONE"),
       meter("buf", 12, "76%"),
       meter("loss", math.random(0, 3), tostring(math.random(0, 8)) .. "%"),
-    }, "EXECUTION COMPLETE")
+    }, "EXECUTION COMPLETE", { hexlines = 3 })
   end)
 
   add("generic", function(title)
     return script(title, {
       "    path  * -- * -- * -- *",
+      "    route " .. mem() .. " > " .. mem() .. " > " .. mem(),
+      "    pkt   >> payload " .. tostring(math.random(512, 4096)) .. "b  seq " .. word() .. word(),
+      "    pkt   << " .. word() .. word() .. " " .. word() .. word() .. "  ACK",
       meter("ok", 16, "PASS"),
       meter("ret", 16, "0x00"),
-    }, "TARGET ROUTINE RETURNED")
+    }, "TARGET ROUTINE RETURNED", { hexlines = 3 })
   end)
 
   -- RAM-fail output: nothing is sent. The allocation stops at the first X
@@ -884,46 +890,10 @@ local function create()
     return false
   end
 
-  -- A batch from another mod: one QUEUED line per step with its real name
-  -- (or [REDACTED] when the name could not be read), then the total RAM.
-  local function writeBatch(steps, cost)
-    steps = steps or {}
-    local n = #steps
-    local lines = {
-      "  $ qh exec [REDACTED] --at " .. mem(),
-      "  running... batch " .. tostring(n) .. (n == 1 and " step" or " steps"),
-    }
-    local shown = n
-    if shown > 10 then
-      shown = 9
-    end
-    local i = 1
-    while i <= shown do
-      local name = string.upper(tostring(steps[i] or "[REDACTED]"))
-      if #name > 22 then
-        name = string.sub(name, 1, 22)
-      end
-      lines[#lines + 1] = "    " .. string.format("%02d", i) .. "  " .. pad(name, 22) .. " " .. bar(16, 16) .. "  QUEUED"
-      i = i + 1
-    end
-    if n > shown then
-      lines[#lines + 1] = "    ..  " .. pad("+" .. tostring(n - shown) .. " more", 22) .. " " .. bar(16, 16) .. "  QUEUED"
-    end
-    local ram = "?"
-    if type(cost) == "number" then
-      ram = tostring(math.floor(cost + 0.001)) .. "U"
-    end
-    lines[#lines + 1] = "    " .. pad("ram", 26) .. " " .. bar(16, 16) .. "  " .. ram
-    lines[#lines + 1] = "  >>> BATCH UPLOADED"
-    lines[#lines + 1] = "  $"
-    return lines
-  end
-
   return {
     write = write,
     writeFail = writeFail,
     writeBlocked = writeBlocked,
-    writeBatch = writeBatch,
     isKnown = isKnown,
   }
 end
