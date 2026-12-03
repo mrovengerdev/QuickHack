@@ -369,7 +369,10 @@ end
 
 local HOVER_DEG = 2.0
 
-local function lookAtObject()
+-- strict (sticky range > 0): only the game's visible look-at counts as a hover;
+-- the looser look-at queries and the near fallback are used only at range 0
+-- (exactly the build 103 rule). Returns entity, path tag.
+local function lookAtObject(strict)
   local player = Game.GetPlayer()
   if not isDefined(player) then
     return nil
@@ -389,20 +392,26 @@ local function lookAtObject()
     end)
     local found = fromLook(okVis and visible or nil)
     if found ~= nil then
-      return found
+      return found, "look-visible"
+    end
+    if strict then
+      return nil
     end
     local okAny, any = pcall(function()
       return targeting:GetLookAtObject(player, true, false)
     end)
     found = fromLook(okAny and any or nil)
     if found ~= nil then
-      return found
+      return found, "look-any"
     end
+  end
+  if strict then
+    return nil
   end
   local okWrap, wrapped = pcall(function()
     return QuickHackAim.LookAt(player)
   end)
-  return fromLook(okWrap and wrapped or nil)
+  return fromLook(okWrap and wrapped or nil), "look-wrap"
 end
 
 local function closestObject()
@@ -425,13 +434,26 @@ local function closestObject()
   return resolveHackable(entity), angle
 end
 
+local function hoverCfg()
+  local ok, Stream = pcall(require, "stream")
+  if not ok or type(Stream) ~= "table" or type(Stream.hover) ~= "function" then
+    return nil
+  end
+  return Stream.hover()
+end
+
 -- Returns the hovered entity and how it was found: "look" (the game's look-at
 -- object, i.e. the crosshair is on it) or "near" (closest quickhack target
 -- within HOVER_DEG of the crosshair, the older fallback).
 local function hoveredNow()
-  local looked = lookAtObject()
+  local cfg = hoverCfg()
+  local strict = cfg ~= nil and type(cfg.stickyDeg) == "number" and cfg.stickyDeg > 0
+  local looked, path = lookAtObject(strict)
   if isDefined(looked) then
-    return looked, "look"
+    return looked, path or "look"
+  end
+  if strict then
+    return nil, nil
   end
   local cross, angle = closestObject()
   if isDefined(cross) and type(angle) == "number" and angle <= HOVER_DEG then
@@ -440,13 +462,6 @@ local function hoveredNow()
   return nil, nil
 end
 
-local function hoverCfg()
-  local ok, Stream = pcall(require, "stream")
-  if not ok or type(Stream) ~= "table" or type(Stream.hover) ~= "function" then
-    return nil
-  end
-  return Stream.hover()
-end
 
 -- Sticky targeting: the last hovered target stays the active hackable target
 -- after the cursor leaves it, while it is inside a cone of stickyDeg degrees
@@ -616,7 +631,13 @@ local function showEntity(entity, fallbackKey)
   return true
 end
 
-local function updateAnchor(entity)
+local nextAnchorAt = 0
+local function updateAnchor(entity, force)
+  local nowT = os.clock()
+  if not force and nowT < nextAnchorAt then
+    return
+  end
+  nextAnchorAt = nowT + 0.1
   local player = Game.GetPlayer()
   local ok, x, y, z = pcall(function()
     return QuickHackSticky.AnchorOffset(player, entity, 0), QuickHackSticky.AnchorOffset(player, entity, 1), QuickHackSticky.AnchorOffset(player, entity, 2)
@@ -645,18 +666,18 @@ local function acquire(entity, source)
   outOfSightAt = nil
   local key = entityIdKey(entity)
   if key == hoveredKey and isDefined(hoveredEntity) and #commands > 0 then
-    if source == "look" then
+    if source ~= nil and source ~= "near" then
       updateAnchor(entity)
     end
     return true
   end
   -- A held sticky target is only replaced by a target the crosshair is really
   -- on, never by a merely nearby one from the 2-degree fallback.
-  if source ~= "look" and hoveredKey ~= nil and key ~= hoveredKey and stickyKeep(os.clock()) then
+  if (source == nil or source == "near") and hoveredKey ~= nil and key ~= hoveredKey and stickyKeep(os.clock()) then
     return true
   end
   if showEntity(entity, key) then
-    updateAnchor(entity)
+    updateAnchor(entity, true)
     print(string.format("QuickHack: target acquired %s via %s", kindOf(entity), tostring(source)))
     return true
   end
