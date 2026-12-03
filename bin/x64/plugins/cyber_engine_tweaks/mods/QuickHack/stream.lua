@@ -15,7 +15,7 @@ local BAR_SCALE = 1.0
 local MIN_SCALE = 0.70
 local MAX_SCALE = 1.50
 local CFG = "bin/x64/plugins/cyber_engine_tweaks/mods/QuickHack/stream.cfg"
-local CFG_VER = 9
+local CFG_VER = 10
 local FONT = "base\\gameplay\\gui\\fonts\\industry\\industry.inkfontfamily"
 
 local color = { r = 1.5, g = 0.0, b = 0.0 }
@@ -27,7 +27,7 @@ local opacity = 0.82
 local hover = {
   stickyDeg = 2.5,    -- 0 = sticky targeting off
   method = 0,         -- 0 = direct vision-system outline, 1 = vision event (builds 104-110)
-  strictHover = false, -- opt-in: only the visible look-at acquires (no near / looser fallbacks)
+  stickyOn = false,   -- "Enable sticky targeting" (off = build 103 hover only)
   on = true,          -- Hover Highlighting toggle
   scheme = 0,         -- 0 = blue/red by hackable, 1 = per object type
   slotBlue = 6,       -- palette slot used as "hackable" blue
@@ -80,7 +80,7 @@ local function rowToken(index)
 end
 
 local function hoverToken()
-  return string.format(" sticky=%.1f strict=%d hlmethod=%d hl=%d hlscheme=%d hlblue=%d hlred=%d hlhuman=%d hlobject=%d hlcar=%d", hover.stickyDeg, hover.strictHover and 1 or 0, hover.method, hover.on and 1 or 0, hover.scheme, hover.slotBlue, hover.slotRed, hover.slotHuman, hover.slotObject, hover.slotCar)
+  return string.format(" sticky=%.1f sticon=%d hlmethod=%d hl=%d hlscheme=%d hlblue=%d hlred=%d hlhuman=%d hlobject=%d hlcar=%d", hover.stickyDeg, hover.stickyOn and 1 or 0, hover.method, hover.on and 1 or 0, hover.scheme, hover.slotBlue, hover.slotRed, hover.slotHuman, hover.slotObject, hover.slotCar)
 end
 
 local function saveCfg()
@@ -138,8 +138,14 @@ local function loadCfg()
     return math.floor(clamp(v, 1, 7) + 0.5)
   end
   hover.stickyDeg = clamp(num("sticky") or hover.stickyDeg, 0, STICKY_MAX)
-  hover.strictHover = num("strict") == 1
+  hover.stickyOn = num("sticon") == 1
   hover.method = (num("hlmethod") == 1) and 1 or 0
+  if tonumber(ver) < 10 then
+    -- v10: sticky targeting is opt-in and off by default; its range resets to 2.5 once.
+    hover.stickyOn = false
+    hover.stickyDeg = 2.5
+  end
+  print(string.format("QuickHack: sticky enabled=%s range=%.1f", tostring(hover.stickyOn), hover.stickyDeg))
   if string.match(text or "", "%shl=0") then
     hover.on = false
   end
@@ -743,17 +749,16 @@ function Stream.drawSettings()
 
     ImGui.Spacing()
     section("STICKY TARGETING")
-    -- Strict hover is the same as sticky range 0: no sticky hold, hover rules as in build 103.
-    local strictNext = ImGui.Checkbox("Strict hover (no sticky hold)", hover.strictHover)
-    if type(strictNext) == "boolean" and strictNext ~= hover.strictHover then
-      hover.strictHover = strictNext
+    local stickyNext = ImGui.Checkbox("Enable sticky targeting", hover.stickyOn)
+    if type(stickyNext) == "boolean" and stickyNext ~= hover.stickyOn then
+      hover.stickyOn = stickyNext
       changed = true
     end
-    if not hover.strictHover then
-      label("Sticky range (degrees around crosshair, 0 = off)")
-      local nsticky, stickyOk = slider("Sticky range##sticky", hover.stickyDeg, 0.0, STICKY_MAX, "%.1f")
+    if hover.stickyOn then
+      label("Sticky range (degrees around crosshair)")
+      local nsticky, stickyOk = slider("Sticky range##sticky", hover.stickyDeg, 0.5, STICKY_MAX, "%.1f")
       if stickyOk then
-        hover.stickyDeg = clamp(math.floor(nsticky * 2 + 0.5) / 2, 0.0, STICKY_MAX)
+        hover.stickyDeg = clamp(math.floor(nsticky * 2 + 0.5) / 2, 0.5, STICKY_MAX)
         changed = true
       end
       ImGui.Text("A hovered target stays hackable while it is within this angle of your crosshair.")

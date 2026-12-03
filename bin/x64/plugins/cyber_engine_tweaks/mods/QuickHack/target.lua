@@ -447,9 +447,7 @@ end
 -- object, i.e. the crosshair is on it) or "near" (closest quickhack target
 -- within HOVER_DEG of the crosshair, the older fallback).
 local function hoveredNow()
-  local cfg = hoverCfg()
-  local strict = false
-  local looked, path = lookAtObject(strict)
+  local looked, path = lookAtObject(false)
   if isDefined(looked) then
     return looked, path or "look"
   end
@@ -470,7 +468,7 @@ end
 -- quickhack range, alive, and not hidden for more than a short grace period.
 local function stickyKeep(now)
   local cfg = hoverCfg()
-  if cfg == nil or cfg.strictHover == true or type(cfg.stickyDeg) ~= "number" or cfg.stickyDeg <= 0 then
+  if cfg == nil or cfg.stickyOn ~= true or type(cfg.stickyDeg) ~= "number" or cfg.stickyDeg <= 0 then
     return false
   end
   local entity = hoveredEntity
