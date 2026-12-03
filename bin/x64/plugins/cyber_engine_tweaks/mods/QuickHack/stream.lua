@@ -15,7 +15,7 @@ local BAR_SCALE = 1.0
 local MIN_SCALE = 0.70
 local MAX_SCALE = 1.50
 local CFG = "bin/x64/plugins/cyber_engine_tweaks/mods/QuickHack/stream.cfg"
-local CFG_VER = 7
+local CFG_VER = 8
 local FONT = "base\\gameplay\\gui\\fonts\\industry\\industry.inkfontfamily"
 
 local color = { r = 1.5, g = 0.0, b = 0.0 }
@@ -25,7 +25,7 @@ local opacity = 0.82
 
 -- Sticky targeting + hover highlight settings (build 104).
 local hover = {
-  stickyDeg = 8.0,    -- 0 = sticky targeting off
+  stickyDeg = 2.5,    -- 0 = sticky targeting off
   strictHover = false, -- opt-in: only the visible look-at acquires (no near / looser fallbacks)
   on = true,          -- Hover Highlighting toggle
   scheme = 0,         -- 0 = blue/red by hackable, 1 = per object type
@@ -147,9 +147,12 @@ local function loadCfg()
   hover.slotHuman = slotOf("hlhuman", hover.slotHuman)
   hover.slotObject = slotOf("hlobject", hover.slotObject)
   hover.slotCar = slotOf("hlcar", hover.slotCar)
-  if tonumber(ver) < 7 and math.abs(hover.stickyDeg - 12.0) < 0.01 then
-    -- v7: default sticky range 12 -> 8. Only configs still on the old default move; custom values are kept.
-    hover.stickyDeg = 8.0
+  if tonumber(ver) < 8 then
+    -- v8: default sticky range 12/8 -> 2.5. Only configs still on an old default move; custom values are kept.
+    local deg = hover.stickyDeg
+    if math.abs(deg - 12.0) < 0.01 or math.abs(deg - 8.0) < 0.01 then
+      hover.stickyDeg = 2.5
+    end
   end
   if tonumber(ver) < 6 then
     -- v6: palette slots verified in game; reset to the new defaults.
@@ -747,6 +750,15 @@ function Stream.drawSettings()
       changed = true
     end
     ImGui.Text("A hovered target stays hackable while it is within this angle of your crosshair.")
+    local gray = pcall(function()
+      ImGui.PushStyleColor(ImGuiCol.Text, 0.75, 0.75, 0.75, 1.0)
+    end)
+    ImGui.Text("Sticky targeting feels best with Hover Highlighting enabled.")
+    if gray then
+      pcall(function()
+        ImGui.PopStyleColor()
+      end)
+    end
 
     ImGui.Spacing()
     section("HOVER HIGHLIGHTING")
