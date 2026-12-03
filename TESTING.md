@@ -67,3 +67,4 @@ Disable or delete the Vortex mod, or delete the two paths in the confirm step. R
 - Build 107: with sticky range > 0, new targets need the game's visible look-at only (no near/looser fallbacks); range 0 = build 103 rules. Log: 'target acquired <kind> via look-visible|look-any|look-wrap|near'.
 - Build 108: acquisition is exactly the build 103 rule again at every sticky range (look-at visible, look-at any, aim wrapper, 2-degree near). New opt-in 'Strict hover' checkbox = visible look-at only.
 - Build 109: default sticky range 2.5 deg (old defaults 12 and 8 migrate; custom values are kept). Overlay note: "Sticky targeting feels best with Hover Highlighting enabled."
+- Build 110: 'Highlight guard' (default on): the outlined target is not re-acquired through the loose look-at queries; anchor only refreshes on the visible look-at. Log: 'loose hover <path> highlighted=true|false' tells whether the highlight feeds back into hover.

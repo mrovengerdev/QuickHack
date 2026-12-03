@@ -26,6 +26,7 @@ local opacity = 0.82
 -- Sticky targeting + hover highlight settings (build 104).
 local hover = {
   stickyDeg = 2.5,    -- 0 = sticky targeting off
+  hlGuard = true,     -- ignore loose look-at hits on the outlined target
   strictHover = false, -- opt-in: only the visible look-at acquires (no near / looser fallbacks)
   on = true,          -- Hover Highlighting toggle
   scheme = 0,         -- 0 = blue/red by hackable, 1 = per object type
@@ -79,7 +80,7 @@ local function rowToken(index)
 end
 
 local function hoverToken()
-  return string.format(" sticky=%.1f strict=%d hl=%d hlscheme=%d hlblue=%d hlred=%d hlhuman=%d hlobject=%d hlcar=%d", hover.stickyDeg, hover.strictHover and 1 or 0, hover.on and 1 or 0, hover.scheme, hover.slotBlue, hover.slotRed, hover.slotHuman, hover.slotObject, hover.slotCar)
+  return string.format(" sticky=%.1f strict=%d hlguard=%d hl=%d hlscheme=%d hlblue=%d hlred=%d hlhuman=%d hlobject=%d hlcar=%d", hover.stickyDeg, hover.strictHover and 1 or 0, hover.hlGuard and 1 or 0, hover.on and 1 or 0, hover.scheme, hover.slotBlue, hover.slotRed, hover.slotHuman, hover.slotObject, hover.slotCar)
 end
 
 local function saveCfg()
@@ -138,6 +139,7 @@ local function loadCfg()
   end
   hover.stickyDeg = clamp(num("sticky") or hover.stickyDeg, 0, STICKY_MAX)
   hover.strictHover = num("strict") == 1
+  hover.hlGuard = num("hlguard") ~= 0
   if string.match(text or "", "%shl=0") then
     hover.on = false
   end
@@ -762,6 +764,11 @@ function Stream.drawSettings()
 
     ImGui.Spacing()
     section("HOVER HIGHLIGHTING")
+    local guardNext = ImGui.Checkbox("Highlight guard (outlined target is not re-acquired by loose look-at)", hover.hlGuard)
+    if type(guardNext) == "boolean" and guardNext ~= hover.hlGuard then
+      hover.hlGuard = guardNext
+      changed = true
+    end
     local hlNext, hlHit = ImGui.Checkbox("Hover Highlighting", hover.on)
     if type(hlNext) == "boolean" and hlNext ~= hover.on then
       hover.on = hlNext

@@ -17,6 +17,7 @@ local hlHackable = true
 local hlErrorPrinted = false
 local OUT_OF_SIGHT_GRACE = 1.0
 local nextAngleLog = 0
+local lastLooseTag = nil
 local anchor = nil
 
 local function entityIdKey(entity)
@@ -449,6 +450,22 @@ local function hoveredNow()
   local cfg = hoverCfg()
   local strict = cfg ~= nil and cfg.strictHover == true
   local looked, path = lookAtObject(strict)
+  if isDefined(looked) and path ~= "look-visible" then
+    -- Loose look-at hits are logged with whether they are the outlined
+    -- target, to tell a highlight feedback loop apart from normal loose hits.
+    local key = entityIdKey(looked)
+    local isHl = hlEntity ~= nil and sameEntity(looked, hlEntity)
+    local tag = tostring(path) .. "|" .. tostring(key) .. "|" .. tostring(isHl)
+    if tag ~= lastLooseTag then
+      lastLooseTag = tag
+      print(string.format("QuickHack: loose hover %s highlighted=%s", tostring(path), tostring(isHl)))
+    end
+    if isHl and cfg ~= nil and cfg.hlGuard ~= false then
+      -- Guard: the outlined target does not count as hovered through the
+      -- loose queries; only the visible look-at or the 2-degree rule can hold it.
+      looked = nil
+    end
+  end
   if isDefined(looked) then
     return looked, path or "look"
   end
@@ -666,7 +683,7 @@ local function acquire(entity, source)
   outOfSightAt = nil
   local key = entityIdKey(entity)
   if key == hoveredKey and isDefined(hoveredEntity) and #commands > 0 then
-    if source ~= nil and source ~= "near" then
+    if source == "look-visible" then
       updateAnchor(entity)
     end
     return true
