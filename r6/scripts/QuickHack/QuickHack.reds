@@ -106,7 +106,8 @@ public class QuickHackSticky extends IScriptable {
     toTarget = Vector4.Normalize(toTarget);
     forward = Vector4.Normalize(cam.GetActiveCameraForward());
     dot = ClampF(Vector4.Dot(forward, toTarget), -1.00, 1.00);
-    return AcosF(dot);
+    // AcosF returns radians (build 104 treated it as degrees, so the cone was ~57x too wide).
+    return AcosF(dot) * 57.29578;
   }
 
   public final static func DistanceTo(player: ref<GameObject>, target: ref<GameObject>) -> Float {

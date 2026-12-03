@@ -62,4 +62,4 @@ Disable or delete the Vortex mod, or delete the two paths in the confirm step. R
 
 ## Build 104: sticky targeting + hover highlight
 - Overlay (CET) > STICKY TARGETING: range slider 0-30 deg (default 12, 0 = off). Hover a target, move the crosshair off it: hotbar stays while within range; hovering another target replaces it; dead / out of range / hidden >1s drops it.
-- Overlay > HOVER HIGHLIGHTING: toggle, scheme (blue/red by hackable, or per type human/object/car), palette slots 1-7 (the game outline has fixed palette colors, not RGB).
+- Overlay > HOVER HIGHLIGHTING: toggle, scheme (blue/red by hackable, or per type human/object/car), color buttons (Green, Red, Light Blue, Orange, Yellow, Blue, White; fixed game colors, not RGB). Build 105: sticky angle fixed (was radians), log "QuickHack: sticky angle=X limit=Y" in CET console.

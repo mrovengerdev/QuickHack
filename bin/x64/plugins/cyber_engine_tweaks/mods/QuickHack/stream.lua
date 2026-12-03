@@ -15,7 +15,7 @@ local BAR_SCALE = 1.0
 local MIN_SCALE = 0.70
 local MAX_SCALE = 1.50
 local CFG = "bin/x64/plugins/cyber_engine_tweaks/mods/QuickHack/stream.cfg"
-local CFG_VER = 5
+local CFG_VER = 6
 local FONT = "base\\gameplay\\gui\\fonts\\industry\\industry.inkfontfamily"
 
 local color = { r = 1.5, g = 0.0, b = 0.0 }
@@ -28,11 +28,11 @@ local hover = {
   stickyDeg = 12.0,   -- 0 = sticky targeting off
   on = true,          -- Hover Highlighting toggle
   scheme = 0,         -- 0 = blue/red by hackable, 1 = per object type
-  slotBlue = 3,       -- palette slot used as "hackable" blue
+  slotBlue = 6,       -- palette slot used as "hackable" blue
   slotRed = 2,        -- palette slot used as "not hackable" red
-  slotHuman = 2,
-  slotObject = 3,
-  slotCar = 5,
+  slotHuman = 6,
+  slotObject = 5,
+  slotCar = 4,
 }
 local STICKY_MAX = 30.0
 
@@ -145,6 +145,11 @@ local function loadCfg()
   hover.slotHuman = slotOf("hlhuman", hover.slotHuman)
   hover.slotObject = slotOf("hlobject", hover.slotObject)
   hover.slotCar = slotOf("hlcar", hover.slotCar)
+  if tonumber(ver) < 6 then
+    -- v6: palette slots verified in game; reset to the new defaults.
+    hover.slotBlue, hover.slotRed = 6, 2
+    hover.slotHuman, hover.slotObject, hover.slotCar = 6, 5, 4
+  end
   local ri = 1
   while ri <= 2 do
     local rx, ry = string.match(text or "", "%sr" .. ri .. "=(%-?[%d%.]+),(%-?[%d%.]+)")
@@ -710,12 +715,38 @@ function Stream.drawSettings()
       hover.on = hlNext
       changed = true
     end
-    local function islider(text, value)
-      local nv, ok = slider(text, value, 1, 7, "%.0f")
-      if ok then
-        return math.floor(clamp(nv, 1, 7) + 0.5), true
+    local SLOT_NAMES = { "Green", "Red", "Light Blue", "Orange", "Yellow", "Blue", "White" }
+    local SLOT_RGB = {
+      { 0.10, 0.70, 0.20 }, { 0.80, 0.10, 0.10 }, { 0.55, 0.65, 0.72 }, { 0.90, 0.50, 0.10 },
+      { 0.85, 0.80, 0.10 }, { 0.15, 0.30, 0.90 }, { 0.90, 0.90, 0.90 },
+    }
+    -- Row of color buttons (like the stream color presets); the selected one
+    -- is brighter and marked with brackets.
+    local function colorButtons(title, value, id)
+      ImGui.Text(title)
+      local picked = value
+      for i = 1, 7 do
+        local c = SLOT_RGB[i]
+        local sel = i == value
+        local k = sel and 1.0 or 0.6
+        local pushed = pcall(function()
+          ImGui.PushStyleColor(ImGuiCol.Button, c[1] * k, c[2] * k, c[3] * k, 1.0)
+          ImGui.PushStyleColor(ImGuiCol.ButtonHovered, c[1], c[2], c[3], 1.0)
+          ImGui.PushStyleColor(ImGuiCol.ButtonActive, c[1], c[2], c[3], 1.0)
+          ImGui.PushStyleColor(ImGuiCol.Text, 0.0, 0.0, 0.0, 1.0)
+        end)
+        local label = (sel and "[" .. SLOT_NAMES[i] .. "]" or SLOT_NAMES[i]) .. "##" .. id .. i
+        if ImGui.Button(label) then
+          picked = i
+        end
+        if pushed then
+          pcall(ImGui.PopStyleColor, 4)
+        end
+        if i < 7 then
+          ImGui.SameLine()
+        end
       end
-      return value, false
+      return picked
     end
     local schemeBlue = ImGui.RadioButton("Blue when hackable / red when not", hover.scheme == 0)
     if schemeBlue == true and hover.scheme ~= 0 then
@@ -727,20 +758,21 @@ function Stream.drawSettings()
       hover.scheme = 1
       changed = true
     end
-    ImGui.Text("The game outlines objects with fixed palette slots 1-7, not free RGB.")
-    local v, hit
+    ImGui.Text("The game outlines objects with 7 fixed colors, not free RGB.")
+    local function pick(title, key, id)
+      local v = colorButtons(title, hover[key], id)
+      if v ~= hover[key] then
+        hover[key] = v
+        changed = true
+      end
+    end
     if hover.scheme == 0 then
-      v, hit = islider("Hackable slot##hlblue", hover.slotBlue)
-      if hit then hover.slotBlue = v changed = true end
-      v, hit = islider("Not hackable slot##hlred", hover.slotRed)
-      if hit then hover.slotRed = v changed = true end
+      pick("Hackable", "slotBlue", "hlblue")
+      pick("Not hackable", "slotRed", "hlred")
     else
-      v, hit = islider("Human slot##hlhuman", hover.slotHuman)
-      if hit then hover.slotHuman = v changed = true end
-      v, hit = islider("Object slot##hlobject", hover.slotObject)
-      if hit then hover.slotObject = v changed = true end
-      v, hit = islider("Car slot##hlcar", hover.slotCar)
-      if hit then hover.slotCar = v changed = true end
+      pick("Human", "slotHuman", "hlhuman")
+      pick("Object", "slotObject", "hlobject")
+      pick("Car", "slotCar", "hlcar")
     end
 
     ImGui.Spacing()

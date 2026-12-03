@@ -16,6 +16,7 @@ local hlCheckAt = 0
 local hlHackable = true
 local hlErrorPrinted = false
 local OUT_OF_SIGHT_GRACE = 1.0
+local nextAngleLog = 0
 
 local function entityIdKey(entity)
   if entity == nil then
@@ -482,7 +483,14 @@ local function stickyKeep(now)
   local okAng, angle = pcall(function()
     return QuickHackSticky.AngleTo(player, entity, lift)
   end)
-  if not okAng or type(angle) ~= "number" or angle > cfg.stickyDeg then
+  if not okAng or type(angle) ~= "number" then
+    return false
+  end
+  if now >= nextAngleLog then
+    nextAngleLog = now + 0.5
+    print(string.format("QuickHack: sticky angle=%.2f limit=%.2f", angle, cfg.stickyDeg))
+  end
+  if angle > cfg.stickyDeg then
     return false
   end
   local okVis, visible = pcall(function()
