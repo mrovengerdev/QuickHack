@@ -78,6 +78,109 @@ public class QuickHackCrosshair extends IScriptable {
   }
 }
 
+// Sticky targeting + hover highlight helpers.
+public class QuickHackSticky extends IScriptable {
+  // Angle in degrees between the camera's forward ray and the line from the
+  // camera to the target (lifted by zOffset). A true circular cone around the
+  // crosshair. 999 when it cannot be computed.
+  public final static func AngleTo(player: ref<GameObject>, target: ref<GameObject>, zOffset: Float) -> Float {
+    let cam: ref<CameraSystem>;
+    let xform: Transform;
+    let origin: Vector4;
+    let toTarget: Vector4;
+    let forward: Vector4;
+    let dot: Float;
+    if !IsDefined(player) || !IsDefined(target) {
+      return 999.00;
+    };
+    cam = GameInstance.GetCameraSystem(player.GetGame());
+    if !IsDefined(cam) || !cam.GetActiveCameraWorldTransform(xform) {
+      return 999.00;
+    };
+    origin = Transform.GetPosition(xform);
+    toTarget = target.GetWorldPosition() - origin;
+    toTarget.Z += zOffset;
+    if Vector4.Length(toTarget) < 0.01 {
+      return 0.00;
+    };
+    toTarget = Vector4.Normalize(toTarget);
+    forward = Vector4.Normalize(cam.GetActiveCameraForward());
+    dot = ClampF(Vector4.Dot(forward, toTarget), -1.00, 1.00);
+    return AcosF(dot);
+  }
+
+  public final static func DistanceTo(player: ref<GameObject>, target: ref<GameObject>) -> Float {
+    if !IsDefined(player) || !IsDefined(target) {
+      return 9999.00;
+    };
+    return Vector4.Distance(player.GetWorldPosition(), target.GetWorldPosition());
+  }
+
+  public final static func MaxRange() -> Float {
+    return SNameplateRangesData.GetMaxDisplayRange();
+  }
+
+  public final static func Visible(player: ref<GameObject>, target: ref<GameObject>) -> Bool {
+    if !IsDefined(player) || !IsDefined(target) {
+      return false;
+    };
+    return GameInstance.GetTargetingSystem(player.GetGame()).IsVisibleTarget(player, target);
+  }
+}
+
+public class QuickHackHighlight extends IScriptable {
+  // The game's outline colors are palette slots, not RGB. Slot -> the
+  // EFocusOutlineType the game maps to that palette slot (GetOutlineColorIndex).
+  public final static func OutlineForSlot(slot: Int32) -> EFocusOutlineType {
+    switch slot {
+      case 1:
+        return EFocusOutlineType.FRIENDLY;
+      case 2:
+        return EFocusOutlineType.HOSTILE;
+      case 3:
+        return EFocusOutlineType.NEUTRAL;
+      case 4:
+        return EFocusOutlineType.WEAKSPOT;
+      case 5:
+        return EFocusOutlineType.QUEST;
+      case 6:
+        return EFocusOutlineType.ITEM;
+      case 7:
+        return EFocusOutlineType.DISTRACTION;
+    };
+    return EFocusOutlineType.INVALID;
+  }
+
+  // Outline-only (no fill) forced highlight through the same
+  // ForceVisionApperanceEvent path the game uses for focus mode and Ping.
+  // Remove with the same slot that applied it.
+  public final static func Apply(target: ref<GameObject>, slot: Int32, on: Bool) -> Bool {
+    let evt: ref<ForceVisionApperanceEvent>;
+    let data: ref<FocusForcedHighlightData>;
+    let hud: ref<HighlightInstance>;
+    if !IsDefined(target) || slot < 1 || slot > 7 {
+      return false;
+    };
+    hud = new HighlightInstance();
+    hud.SetContext(HighlightContext.OUTLINE, false, false, false);
+    data = new FocusForcedHighlightData();
+    data.sourceID = target.GetEntityID();
+    data.sourceName = n"QuickHackHover";
+    data.highlightType = EFocusForcedHighlightType.INVALID;
+    data.outlineType = QuickHackHighlight.OutlineForSlot(slot);
+    data.priority = EPriority.Medium;
+    data.InitializeWithHudInstruction(hud);
+    data.inTransitionTime = 0.15;
+    data.outTransitionTime = 0.15;
+    evt = new ForceVisionApperanceEvent();
+    evt.forcedHighlight = data;
+    evt.apply = on;
+    evt.ignoreStackEvaluation = false;
+    target.QueueEvent(evt);
+    return true;
+  }
+}
+
 public class QuickHackAim extends IScriptable {
   public final static func LookAt(player: ref<GameObject>) -> ref<GameObject> {
     let looked: ref<GameObject>;

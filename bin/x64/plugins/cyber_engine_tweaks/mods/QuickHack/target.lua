@@ -8,6 +8,14 @@ local generation = 0
 local nextFillAt = 0
 local hookPrinted = false
 local seenFillErrors = {}
+local outOfSightAt = nil
+local hlEntity = nil
+local hlKey = nil
+local hlSlot = nil
+local hlCheckAt = 0
+local hlHackable = true
+local hlErrorPrinted = false
+local OUT_OF_SIGHT_GRACE = 1.0
 
 local function entityIdKey(entity)
   if entity == nil then
@@ -427,6 +435,152 @@ local function hoveredNow()
   return nil
 end
 
+local function hoverCfg()
+  local ok, Stream = pcall(require, "stream")
+  if not ok or type(Stream) ~= "table" or type(Stream.hover) ~= "function" then
+    return nil
+  end
+  return Stream.hover()
+end
+
+-- Sticky targeting: the last hovered target stays the active hackable target
+-- after the cursor leaves it, while it is inside a cone of stickyDeg degrees
+-- around the camera's forward ray (angle camera->target vs crosshair), still in
+-- quickhack range, alive, and not hidden for more than a short grace period.
+local function stickyKeep(now)
+  local cfg = hoverCfg()
+  if cfg == nil or type(cfg.stickyDeg) ~= "number" or cfg.stickyDeg <= 0 then
+    return false
+  end
+  local entity = hoveredEntity
+  if not isDefined(entity) or #commands == 0 then
+    return false
+  end
+  local okDead, dead = pcall(function()
+    return entity:IsDead()
+  end)
+  if okDead and dead == true then
+    return false
+  end
+  local player = Game.GetPlayer()
+  local okDist, dist = pcall(function()
+    return QuickHackSticky.DistanceTo(player, entity)
+  end)
+  local okMax, maxRange = pcall(function()
+    return QuickHackSticky.MaxRange()
+  end)
+  if okDist and okMax and type(dist) == "number" and type(maxRange) == "number" and dist > maxRange then
+    return false
+  end
+  local lift = 0.5
+  local kind = kindOf(entity)
+  if kind == "puppet" then
+    lift = 1.0
+  elseif kind == "vehicle" then
+    lift = 0.7
+  end
+  local okAng, angle = pcall(function()
+    return QuickHackSticky.AngleTo(player, entity, lift)
+  end)
+  if not okAng or type(angle) ~= "number" or angle > cfg.stickyDeg then
+    return false
+  end
+  local okVis, visible = pcall(function()
+    return QuickHackSticky.Visible(player, entity)
+  end)
+  if okVis and visible == false then
+    outOfSightAt = outOfSightAt or now
+    if now - outOfSightAt > OUT_OF_SIGHT_GRACE then
+      return false
+    end
+  else
+    outOfSightAt = nil
+  end
+  return true
+end
+
+local function highlightSlot(entity, cfg)
+  if cfg.scheme == 1 then
+    local kind = kindOf(entity)
+    if kind == "puppet" then
+      return cfg.slotHuman
+    elseif kind == "vehicle" then
+      return cfg.slotCar
+    end
+    return cfg.slotObject
+  end
+  -- Same logic as the hotbar: red when no hack can be used right now
+  -- (locked / cooldown / not enough RAM), blue when at least one can.
+  return hlHackable and cfg.slotBlue or cfg.slotRed
+end
+
+local function refreshHackable(now)
+  if now < hlCheckAt then
+    return
+  end
+  hlCheckAt = now + 0.25
+  local okHud, Hud = pcall(require, "hud")
+  if not okHud or type(Hud) ~= "table" or type(Hud.lockState) ~= "function" then
+    hlHackable = true
+    return
+  end
+  local usable = false
+  for i = 1, #commands do
+    local command = commands[i]
+    local okLock, locked = pcall(Hud.lockState, command)
+    local okPay, canPay = pcall(Hud.canAfford, command)
+    if okLock and not locked and (not okPay or canPay ~= false) then
+      usable = true
+      break
+    end
+  end
+  hlHackable = usable
+end
+
+local function setHighlight(entity, slot)
+  if isDefined(hlEntity) and hlSlot ~= nil then
+    local old = hlEntity
+    local oldSlot = hlSlot
+    pcall(function()
+      QuickHackHighlight.Apply(old, oldSlot, false)
+    end)
+  end
+  hlEntity = nil
+  hlKey = nil
+  hlSlot = nil
+  if entity ~= nil and slot ~= nil then
+    local ok, applied = pcall(function()
+      return QuickHackHighlight.Apply(entity, slot, true)
+    end)
+    if ok and applied == true then
+      hlEntity = entity
+      hlKey = entityIdKey(entity)
+      hlSlot = slot
+    elseif not hlErrorPrinted then
+      hlErrorPrinted = true
+      print("QuickHack: highlight failed: " .. tostring(applied))
+    end
+  end
+end
+
+-- Highlights the active target (hovered or sticky) with an outline-only
+-- forced highlight; removed when the target changes, drops, or the toggle is off.
+local function updateHighlight(now, active)
+  local cfg = hoverCfg()
+  if cfg == nil or cfg.on ~= true or not active or not isDefined(hoveredEntity) then
+    if hlEntity ~= nil then
+      setHighlight(nil, nil)
+    end
+    return
+  end
+  refreshHackable(now)
+  local slot = highlightSlot(hoveredEntity, cfg)
+  if hlEntity ~= nil and hlKey == entityIdKey(hoveredEntity) and hlSlot == slot then
+    return
+  end
+  setHighlight(hoveredEntity, slot)
+end
+
 local function showEntity(entity, fallbackKey)
   local list = fillList(entity)
   if list == nil then
@@ -443,11 +597,18 @@ end
 
 local function acquire(entity)
   if not isDefined(entity) or sameEntity(entity, Game.GetPlayer()) or not accept(entity) then
+    -- Not hovering a hackable target: keep the previous one while it is in
+    -- sticky range, otherwise drop it.
+    if hoveredKey ~= nil and stickyKeep(os.clock()) then
+      return true
+    end
     if hoveredKey ~= nil or #commands > 0 then
       clearAll()
     end
+    outOfSightAt = nil
     return false
   end
+  outOfSightAt = nil
   local key = entityIdKey(entity)
   if key == hoveredKey and isDefined(hoveredEntity) and #commands > 0 then
     return true
@@ -494,6 +655,7 @@ function Target.tick(dt)
   if hidden() then
     nextFillAt = 0
     clearDisplay()
+    updateHighlight(now, false)
     return
   end
 
@@ -508,6 +670,7 @@ function Target.tick(dt)
     end
     return
   end
+  pcall(updateHighlight, now, armed == true)
   if not armed then
     return
   end

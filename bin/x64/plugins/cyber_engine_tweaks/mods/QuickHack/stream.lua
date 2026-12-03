@@ -15,13 +15,26 @@ local BAR_SCALE = 1.0
 local MIN_SCALE = 0.70
 local MAX_SCALE = 1.50
 local CFG = "bin/x64/plugins/cyber_engine_tweaks/mods/QuickHack/stream.cfg"
-local CFG_VER = 4
+local CFG_VER = 5
 local FONT = "base\\gameplay\\gui\\fonts\\industry\\industry.inkfontfamily"
 
 local color = { r = 1.5, g = 0.0, b = 0.0 }
 local streamOn = true
 local barOn = true
 local opacity = 0.82
+
+-- Sticky targeting + hover highlight settings (build 104).
+local hover = {
+  stickyDeg = 12.0,   -- 0 = sticky targeting off
+  on = true,          -- Hover Highlighting toggle
+  scheme = 0,         -- 0 = blue/red by hackable, 1 = per object type
+  slotBlue = 3,       -- palette slot used as "hackable" blue
+  slotRed = 2,        -- palette slot used as "not hackable" red
+  slotHuman = 2,
+  slotObject = 3,
+  slotCar = 5,
+}
+local STICKY_MAX = 30.0
 
 local canvas = nil
 local parent = nil
@@ -64,13 +77,17 @@ local function rowToken(index)
   return string.format(" r%d=%.1f,%.1f", index, pos.x, pos.y)
 end
 
+local function hoverToken()
+  return string.format(" sticky=%.1f hl=%d hlscheme=%d hlblue=%d hlred=%d hlhuman=%d hlobject=%d hlcar=%d", hover.stickyDeg, hover.on and 1 or 0, hover.scheme, hover.slotBlue, hover.slotRed, hover.slotHuman, hover.slotObject, hover.slotCar)
+end
+
 local function saveCfg()
   local file = io.open(CFG, "w")
   if file == nil then
     return
   end
   file:write(string.format("v%d %.4f %.4f %.4f %.4f %.1f scroll=%.1f scale=%.3f stream=%d bar=%d", CFG_VER, color.r, color.g, color.b, opacity, CHARS_PER_SEC, SCROLL_PX_PER_SEC, BAR_SCALE, streamOn and 1 or 0, barOn and 1 or 0))
-  file:write(rowToken(1) .. rowToken(2) .. "\n")
+  file:write(rowToken(1) .. rowToken(2) .. hoverToken() .. "\n")
   file:close()
 end
 
@@ -108,6 +125,26 @@ local function loadCfg()
   if scale ~= nil then
     BAR_SCALE = clamp(tonumber(scale) or BAR_SCALE, MIN_SCALE, MAX_SCALE)
   end
+  local function num(key)
+    return tonumber(string.match(text or "", "%s" .. key .. "=(%-?[%d%.]+)"))
+  end
+  local function slotOf(key, fallback)
+    local v = num(key)
+    if v == nil then
+      return fallback
+    end
+    return math.floor(clamp(v, 1, 7) + 0.5)
+  end
+  hover.stickyDeg = clamp(num("sticky") or hover.stickyDeg, 0, STICKY_MAX)
+  if string.match(text or "", "%shl=0") then
+    hover.on = false
+  end
+  hover.scheme = (num("hlscheme") == 1) and 1 or 0
+  hover.slotBlue = slotOf("hlblue", hover.slotBlue)
+  hover.slotRed = slotOf("hlred", hover.slotRed)
+  hover.slotHuman = slotOf("hlhuman", hover.slotHuman)
+  hover.slotObject = slotOf("hlobject", hover.slotObject)
+  hover.slotCar = slotOf("hlcar", hover.slotCar)
   local ri = 1
   while ri <= 2 do
     local rx, ry = string.match(text or "", "%sr" .. ri .. "=(%-?[%d%.]+),(%-?[%d%.]+)")
@@ -657,6 +694,56 @@ function Stream.drawSettings()
     end
 
     ImGui.Spacing()
+    section("STICKY TARGETING")
+    label("Sticky range (degrees around crosshair, 0 = off)")
+    local nsticky, stickyOk = slider("Sticky range##sticky", hover.stickyDeg, 0.0, STICKY_MAX, "%.1f")
+    if stickyOk then
+      hover.stickyDeg = clamp(math.floor(nsticky * 2 + 0.5) / 2, 0.0, STICKY_MAX)
+      changed = true
+    end
+    ImGui.Text("A hovered target stays hackable while it is within this angle of your crosshair.")
+
+    ImGui.Spacing()
+    section("HOVER HIGHLIGHTING")
+    local hlNext, hlHit = ImGui.Checkbox("Hover Highlighting", hover.on)
+    if type(hlNext) == "boolean" and hlNext ~= hover.on then
+      hover.on = hlNext
+      changed = true
+    end
+    local function islider(text, value)
+      local nv, ok = slider(text, value, 1, 7, "%.0f")
+      if ok then
+        return math.floor(clamp(nv, 1, 7) + 0.5), true
+      end
+      return value, false
+    end
+    local schemeBlue = ImGui.RadioButton("Blue when hackable / red when not", hover.scheme == 0)
+    if schemeBlue == true and hover.scheme ~= 0 then
+      hover.scheme = 0
+      changed = true
+    end
+    local schemeType = ImGui.RadioButton("Color per object type", hover.scheme == 1)
+    if schemeType == true and hover.scheme ~= 1 then
+      hover.scheme = 1
+      changed = true
+    end
+    ImGui.Text("The game outlines objects with fixed palette slots 1-7, not free RGB.")
+    local v, hit
+    if hover.scheme == 0 then
+      v, hit = islider("Hackable slot##hlblue", hover.slotBlue)
+      if hit then hover.slotBlue = v changed = true end
+      v, hit = islider("Not hackable slot##hlred", hover.slotRed)
+      if hit then hover.slotRed = v changed = true end
+    else
+      v, hit = islider("Human slot##hlhuman", hover.slotHuman)
+      if hit then hover.slotHuman = v changed = true end
+      v, hit = islider("Object slot##hlobject", hover.slotObject)
+      if hit then hover.slotObject = v changed = true end
+      v, hit = islider("Car slot##hlcar", hover.slotCar)
+      if hit then hover.slotCar = v changed = true end
+    end
+
+    ImGui.Spacing()
     section("QUICKHACK CONSOLE")
     local streamNext, streamHit = ImGui.Checkbox("Show console output", streamOn)
     if type(streamNext) == "boolean" and (streamHit == true or streamNext ~= streamOn) and streamNext ~= streamOn then
@@ -761,6 +848,10 @@ function Stream.resetRows()
   rowPos[1] = nil
   rowPos[2] = nil
   saveCfg()
+end
+
+function Stream.hover()
+  return hover
 end
 
 function Stream.invalidate()
