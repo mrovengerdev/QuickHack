@@ -369,9 +369,9 @@ end
 
 local HOVER_DEG = 2.0
 
--- strict (sticky range > 0): only the game's visible look-at counts as a hover;
--- the looser look-at queries and the near fallback are used only at range 0
--- (exactly the build 103 rule). Returns entity, path tag.
+-- Default (strict off) is exactly the build 103 acquisition rule. strict (opt-in
+-- setting "Strict hover"): only the game's visible look-at counts; the looser
+-- look-at queries and the near fallback are skipped. Returns entity, path tag.
 local function lookAtObject(strict)
   local player = Game.GetPlayer()
   if not isDefined(player) then
@@ -447,7 +447,7 @@ end
 -- within HOVER_DEG of the crosshair, the older fallback).
 local function hoveredNow()
   local cfg = hoverCfg()
-  local strict = cfg ~= nil and type(cfg.stickyDeg) == "number" and cfg.stickyDeg > 0
+  local strict = cfg ~= nil and cfg.strictHover == true
   local looked, path = lookAtObject(strict)
   if isDefined(looked) then
     return looked, path or "look"

@@ -26,6 +26,7 @@ local opacity = 0.82
 -- Sticky targeting + hover highlight settings (build 104).
 local hover = {
   stickyDeg = 8.0,    -- 0 = sticky targeting off
+  strictHover = false, -- opt-in: only the visible look-at acquires (no near / looser fallbacks)
   on = true,          -- Hover Highlighting toggle
   scheme = 0,         -- 0 = blue/red by hackable, 1 = per object type
   slotBlue = 6,       -- palette slot used as "hackable" blue
@@ -78,7 +79,7 @@ local function rowToken(index)
 end
 
 local function hoverToken()
-  return string.format(" sticky=%.1f hl=%d hlscheme=%d hlblue=%d hlred=%d hlhuman=%d hlobject=%d hlcar=%d", hover.stickyDeg, hover.on and 1 or 0, hover.scheme, hover.slotBlue, hover.slotRed, hover.slotHuman, hover.slotObject, hover.slotCar)
+  return string.format(" sticky=%.1f strict=%d hl=%d hlscheme=%d hlblue=%d hlred=%d hlhuman=%d hlobject=%d hlcar=%d", hover.stickyDeg, hover.strictHover and 1 or 0, hover.on and 1 or 0, hover.scheme, hover.slotBlue, hover.slotRed, hover.slotHuman, hover.slotObject, hover.slotCar)
 end
 
 local function saveCfg()
@@ -136,6 +137,7 @@ local function loadCfg()
     return math.floor(clamp(v, 1, 7) + 0.5)
   end
   hover.stickyDeg = clamp(num("sticky") or hover.stickyDeg, 0, STICKY_MAX)
+  hover.strictHover = num("strict") == 1
   if string.match(text or "", "%shl=0") then
     hover.on = false
   end
@@ -737,6 +739,11 @@ function Stream.drawSettings()
     local nsticky, stickyOk = slider("Sticky range##sticky", hover.stickyDeg, 0.0, STICKY_MAX, "%.1f")
     if stickyOk then
       hover.stickyDeg = clamp(math.floor(nsticky * 2 + 0.5) / 2, 0.0, STICKY_MAX)
+      changed = true
+    end
+    local strictNext = ImGui.Checkbox("Strict hover (only the crosshair look-at acquires)", hover.strictHover)
+    if type(strictNext) == "boolean" and strictNext ~= hover.strictHover then
+      hover.strictHover = strictNext
       changed = true
     end
     ImGui.Text("A hovered target stays hackable while it is within this angle of your crosshair.")
