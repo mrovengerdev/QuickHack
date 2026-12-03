@@ -17,6 +17,7 @@ local hlHackable = true
 local hlErrorPrinted = false
 local OUT_OF_SIGHT_GRACE = 1.0
 local nextAngleLog = 0
+local anchor = nil
 
 local function entityIdKey(entity)
   if entity == nil then
@@ -424,16 +425,19 @@ local function closestObject()
   return resolveHackable(entity), angle
 end
 
+-- Returns the hovered entity and how it was found: "look" (the game's look-at
+-- object, i.e. the crosshair is on it) or "near" (closest quickhack target
+-- within HOVER_DEG of the crosshair, the older fallback).
 local function hoveredNow()
   local looked = lookAtObject()
   if isDefined(looked) then
-    return looked
+    return looked, "look"
   end
   local cross, angle = closestObject()
   if isDefined(cross) and type(angle) == "number" and angle <= HOVER_DEG then
-    return cross
+    return cross, "near"
   end
-  return nil
+  return nil, nil
 end
 
 local function hoverCfg()
@@ -486,9 +490,18 @@ local function stickyKeep(now)
   if not okAng or type(angle) ~= "number" then
     return false
   end
+  local centerAngle = angle
+  if anchor ~= nil then
+    local okAnc, anchorAngle = pcall(function()
+      return QuickHackSticky.AngleToAnchor(player, entity, anchor.x, anchor.y, anchor.z)
+    end)
+    if okAnc and type(anchorAngle) == "number" and anchorAngle < angle then
+      angle = anchorAngle
+    end
+  end
   if now >= nextAngleLog then
     nextAngleLog = now + 0.5
-    print(string.format("QuickHack: sticky angle=%.2f limit=%.2f", angle, cfg.stickyDeg))
+    print(string.format("QuickHack: sticky angle=%.2f limit=%.2f (center=%.2f)", angle, cfg.stickyDeg, centerAngle))
   end
   if angle > cfg.stickyDeg then
     return false
@@ -603,7 +616,19 @@ local function showEntity(entity, fallbackKey)
   return true
 end
 
-local function acquire(entity)
+local function updateAnchor(entity)
+  local player = Game.GetPlayer()
+  local ok, x, y, z = pcall(function()
+    return QuickHackSticky.AnchorOffset(player, entity, 0), QuickHackSticky.AnchorOffset(player, entity, 1), QuickHackSticky.AnchorOffset(player, entity, 2)
+  end)
+  if ok and type(x) == "number" and type(y) == "number" and type(z) == "number" then
+    anchor = { x = x, y = y, z = z }
+  else
+    anchor = nil
+  end
+end
+
+local function acquire(entity, source)
   if not isDefined(entity) or sameEntity(entity, Game.GetPlayer()) or not accept(entity) then
     -- Not hovering a hackable target: keep the previous one while it is in
     -- sticky range, otherwise drop it.
@@ -612,6 +637,7 @@ local function acquire(entity)
     end
     if hoveredKey ~= nil or #commands > 0 then
       clearAll()
+      anchor = nil
     end
     outOfSightAt = nil
     return false
@@ -619,9 +645,19 @@ local function acquire(entity)
   outOfSightAt = nil
   local key = entityIdKey(entity)
   if key == hoveredKey and isDefined(hoveredEntity) and #commands > 0 then
+    if source == "look" then
+      updateAnchor(entity)
+    end
+    return true
+  end
+  -- A held sticky target is only replaced by a target the crosshair is really
+  -- on, never by a merely nearby one from the 2-degree fallback.
+  if source ~= "look" and hoveredKey ~= nil and key ~= hoveredKey and stickyKeep(os.clock()) then
     return true
   end
   if showEntity(entity, key) then
+    updateAnchor(entity)
+    print(string.format("QuickHack: target acquired %s via %s", kindOf(entity), tostring(source)))
     return true
   end
   clearAll()

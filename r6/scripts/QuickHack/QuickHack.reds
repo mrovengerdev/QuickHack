@@ -110,6 +110,57 @@ public class QuickHackSticky extends IScriptable {
     return AcosF(dot) * 57.29578;
   }
 
+  // Offset (axis 0=x,1=y,2=z) from the target's origin to the point on the
+  // crosshair ray at the target's distance: where the player is aiming on the
+  // object. Used as a second anchor so big objects measure from the aimed spot.
+  public final static func AnchorOffset(player: ref<GameObject>, target: ref<GameObject>, axis: Int32) -> Float {
+    let cam: ref<CameraSystem>;
+    let xform: Transform;
+    let origin: Vector4;
+    let point: Vector4;
+    let off: Vector4;
+    let dist: Float;
+    if !IsDefined(player) || !IsDefined(target) {
+      return 0.00;
+    };
+    cam = GameInstance.GetCameraSystem(player.GetGame());
+    if !IsDefined(cam) || !cam.GetActiveCameraWorldTransform(xform) {
+      return 0.00;
+    };
+    origin = Transform.GetPosition(xform);
+    dist = Vector4.Distance(origin, target.GetWorldPosition());
+    point = origin + Vector4.Normalize(cam.GetActiveCameraForward()) * dist;
+    off = point - target.GetWorldPosition();
+    if axis == 0 {
+      return off.X;
+    };
+    if axis == 1 {
+      return off.Y;
+    };
+    return off.Z;
+  }
+
+  // Angle in degrees to the point (target origin + offset).
+  public final static func AngleToAnchor(player: ref<GameObject>, target: ref<GameObject>, ox: Float, oy: Float, oz: Float) -> Float {
+    let cam: ref<CameraSystem>;
+    let xform: Transform;
+    let toPoint: Vector4;
+    let forward: Vector4;
+    if !IsDefined(player) || !IsDefined(target) {
+      return 999.00;
+    };
+    cam = GameInstance.GetCameraSystem(player.GetGame());
+    if !IsDefined(cam) || !cam.GetActiveCameraWorldTransform(xform) {
+      return 999.00;
+    };
+    toPoint = target.GetWorldPosition() + new Vector4(ox, oy, oz, 0.00) - Transform.GetPosition(xform);
+    if Vector4.Length(toPoint) < 0.01 {
+      return 0.00;
+    };
+    forward = Vector4.Normalize(cam.GetActiveCameraForward());
+    return AcosF(ClampF(Vector4.Dot(forward, Vector4.Normalize(toPoint)), -1.00, 1.00)) * 57.29578;
+  }
+
   public final static func DistanceTo(player: ref<GameObject>, target: ref<GameObject>) -> Float {
     if !IsDefined(player) || !IsDefined(target) {
       return 9999.00;

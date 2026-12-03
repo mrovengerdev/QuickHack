@@ -15,7 +15,7 @@ local BAR_SCALE = 1.0
 local MIN_SCALE = 0.70
 local MAX_SCALE = 1.50
 local CFG = "bin/x64/plugins/cyber_engine_tweaks/mods/QuickHack/stream.cfg"
-local CFG_VER = 6
+local CFG_VER = 7
 local FONT = "base\\gameplay\\gui\\fonts\\industry\\industry.inkfontfamily"
 
 local color = { r = 1.5, g = 0.0, b = 0.0 }
@@ -25,7 +25,7 @@ local opacity = 0.82
 
 -- Sticky targeting + hover highlight settings (build 104).
 local hover = {
-  stickyDeg = 12.0,   -- 0 = sticky targeting off
+  stickyDeg = 8.0,    -- 0 = sticky targeting off
   on = true,          -- Hover Highlighting toggle
   scheme = 0,         -- 0 = blue/red by hackable, 1 = per object type
   slotBlue = 6,       -- palette slot used as "hackable" blue
@@ -145,6 +145,10 @@ local function loadCfg()
   hover.slotHuman = slotOf("hlhuman", hover.slotHuman)
   hover.slotObject = slotOf("hlobject", hover.slotObject)
   hover.slotCar = slotOf("hlcar", hover.slotCar)
+  if tonumber(ver) < 7 and math.abs(hover.stickyDeg - 12.0) < 0.01 then
+    -- v7: default sticky range 12 -> 8. Only configs still on the old default move; custom values are kept.
+    hover.stickyDeg = 8.0
+  end
   if tonumber(ver) < 6 then
     -- v6: palette slots verified in game; reset to the new defaults.
     hover.slotBlue, hover.slotRed = 6, 2
@@ -632,6 +636,35 @@ function Stream.tick(dt)
   placeRows()
 end
 
+-- Color-coordinated button: tinted per color; the selected one is brighter and
+-- larger. Pushes are counted and popped one by one so no style leaks (text
+-- color is never changed).
+local function tintedButton(label, rgb, selected)
+  local k = selected and 1.0 or 0.55
+  local pushed = 0
+  pcall(function()
+    ImGui.PushStyleColor(ImGuiCol.Button, rgb[1] * k, rgb[2] * k, rgb[3] * k, 1.0)
+    pushed = pushed + 1
+    ImGui.PushStyleColor(ImGuiCol.ButtonHovered, rgb[1] * 0.85, rgb[2] * 0.85, rgb[3] * 0.85, 1.0)
+    pushed = pushed + 1
+    ImGui.PushStyleColor(ImGuiCol.ButtonActive, rgb[1], rgb[2], rgb[3], 1.0)
+    pushed = pushed + 1
+  end)
+  local hit
+  if selected then
+    hit = ImGui.Button(label, 104, 32)
+  else
+    hit = ImGui.Button(label, 84, 24)
+  end
+  while pushed > 0 do
+    pcall(function()
+      ImGui.PopStyleColor()
+    end)
+    pushed = pushed - 1
+  end
+  return hit
+end
+
 function Stream.drawSettings()
   local Cast = require("cast")
   if ImGui == nil or Cast.isOverlay() ~= true then
@@ -721,26 +754,13 @@ function Stream.drawSettings()
       { 0.85, 0.80, 0.10 }, { 0.15, 0.30, 0.90 }, { 0.90, 0.90, 0.90 },
     }
     -- Row of color buttons (like the stream color presets); the selected one
-    -- is brighter and marked with brackets.
+    -- is brighter and larger.
     local function colorButtons(title, value, id)
       ImGui.Text(title)
       local picked = value
       for i = 1, 7 do
-        local c = SLOT_RGB[i]
-        local sel = i == value
-        local k = sel and 1.0 or 0.6
-        local pushed = pcall(function()
-          ImGui.PushStyleColor(ImGuiCol.Button, c[1] * k, c[2] * k, c[3] * k, 1.0)
-          ImGui.PushStyleColor(ImGuiCol.ButtonHovered, c[1], c[2], c[3], 1.0)
-          ImGui.PushStyleColor(ImGuiCol.ButtonActive, c[1], c[2], c[3], 1.0)
-          ImGui.PushStyleColor(ImGuiCol.Text, 0.0, 0.0, 0.0, 1.0)
-        end)
-        local label = (sel and "[" .. SLOT_NAMES[i] .. "]" or SLOT_NAMES[i]) .. "##" .. id .. i
-        if ImGui.Button(label) then
+        if tintedButton(SLOT_NAMES[i] .. "##" .. id .. i, SLOT_RGB[i], i == value) then
           picked = i
-        end
-        if pushed then
-          pcall(ImGui.PopStyleColor, 4)
         end
         if i < 7 then
           ImGui.SameLine()
@@ -783,38 +803,65 @@ function Stream.drawSettings()
     end
 
     label("Color presets")
-    if ImGui.Button("RED") then
-      color.r, color.g, color.b = 1.5, 0.0, 0.0
-      changed = true
+    local function near(a, b)
+      return math.abs(color.r - a) < 0.02 and math.abs(color.g - b[1]) < 0.02 and math.abs(color.b - b[2]) < 0.02
     end
-    ImGui.SameLine()
-    if ImGui.Button("TEAL") then
-      color.r, color.g, color.b = 0.0, 1.5, 1.15
-      changed = true
-    end
-    ImGui.SameLine()
-    if ImGui.Button("GREEN") then
-      color.r, color.g, color.b = 0.0, 1.5, 0.0
-      changed = true
-    end
-    ImGui.SameLine()
-    if ImGui.Button("YELLOW") then
-      color.r, color.g, color.b = 1.5, 1.5, 0.0
-      changed = true
+    local presets = {
+      { "RED", 1.5, 0.0, 0.0, { 1.0, 0.1, 0.1 } },
+      { "TEAL", 0.0, 1.5, 1.15, { 0.0, 0.85, 0.7 } },
+      { "GREEN", 0.0, 1.5, 0.0, { 0.1, 0.85, 0.1 } },
+      { "YELLOW", 1.5, 1.5, 0.0, { 0.95, 0.9, 0.1 } },
+    }
+    for pi, preset in ipairs(presets) do
+      local sel = near(preset[2], { preset[3], preset[4] })
+      if tintedButton(preset[1], preset[5], sel) then
+        color.r, color.g, color.b = preset[2], preset[3], preset[4]
+        changed = true
+      end
+      if pi < #presets then
+        ImGui.SameLine()
+      end
     end
 
     label("Custom color")
+    local tinted = pcall(function()
+      ImGui.PushStyleColor(ImGuiCol.SliderGrab, 1.0, 0.2, 0.2, 1.0)
+      ImGui.PushStyleColor(ImGuiCol.SliderGrabActive, 1.0, 0.2, 0.2, 1.0)
+    end)
     local nr, rOk = slider("Red##chan", color.r, 0.0, 1.5)
+    if tinted then
+      pcall(function()
+        ImGui.PopStyleColor(2)
+      end)
+    end
     if rOk then
       color.r = nr
       changed = true
     end
+    local tinted = pcall(function()
+      ImGui.PushStyleColor(ImGuiCol.SliderGrab, 0.2, 0.9, 0.2, 1.0)
+      ImGui.PushStyleColor(ImGuiCol.SliderGrabActive, 0.2, 0.9, 0.2, 1.0)
+    end)
     local ng, gOk = slider("Green##chan", color.g, 0.0, 1.5)
+    if tinted then
+      pcall(function()
+        ImGui.PopStyleColor(2)
+      end)
+    end
     if gOk then
       color.g = ng
       changed = true
     end
+    local tinted = pcall(function()
+      ImGui.PushStyleColor(ImGuiCol.SliderGrab, 0.3, 0.5, 1.0, 1.0)
+      ImGui.PushStyleColor(ImGuiCol.SliderGrabActive, 0.3, 0.5, 1.0, 1.0)
+    end)
     local nb, bOk = slider("Blue##chan", color.b, 0.0, 1.5)
+    if tinted then
+      pcall(function()
+        ImGui.PopStyleColor(2)
+      end)
+    end
     if bOk then
       color.b = nb
       changed = true
