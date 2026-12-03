@@ -12,12 +12,12 @@ local outOfSightAt = nil
 local hlEntity = nil
 local hlKey = nil
 local hlSlot = nil
+local hlDirect = false
 local hlCheckAt = 0
 local hlHackable = true
 local hlErrorPrinted = false
 local OUT_OF_SIGHT_GRACE = 1.0
 local nextAngleLog = 0
-local lastLooseTag = nil
 local anchor = nil
 
 local function entityIdKey(entity)
@@ -448,24 +448,8 @@ end
 -- within HOVER_DEG of the crosshair, the older fallback).
 local function hoveredNow()
   local cfg = hoverCfg()
-  local strict = cfg ~= nil and cfg.strictHover == true
+  local strict = false
   local looked, path = lookAtObject(strict)
-  if isDefined(looked) and path ~= "look-visible" then
-    -- Loose look-at hits are logged with whether they are the outlined
-    -- target, to tell a highlight feedback loop apart from normal loose hits.
-    local key = entityIdKey(looked)
-    local isHl = hlEntity ~= nil and sameEntity(looked, hlEntity)
-    local tag = tostring(path) .. "|" .. tostring(key) .. "|" .. tostring(isHl)
-    if tag ~= lastLooseTag then
-      lastLooseTag = tag
-      print(string.format("QuickHack: loose hover %s highlighted=%s", tostring(path), tostring(isHl)))
-    end
-    if isHl and cfg ~= nil and cfg.hlGuard ~= false then
-      -- Guard: the outlined target does not count as hovered through the
-      -- loose queries; only the visible look-at or the 2-degree rule can hold it.
-      looked = nil
-    end
-  end
   if isDefined(looked) then
     return looked, path or "look"
   end
@@ -486,7 +470,7 @@ end
 -- quickhack range, alive, and not hidden for more than a short grace period.
 local function stickyKeep(now)
   local cfg = hoverCfg()
-  if cfg == nil or type(cfg.stickyDeg) ~= "number" or cfg.stickyDeg <= 0 then
+  if cfg == nil or cfg.strictHover == true or type(cfg.stickyDeg) ~= "number" or cfg.stickyDeg <= 0 then
     return false
   end
   local entity = hoveredEntity
@@ -594,21 +578,31 @@ local function setHighlight(entity, slot)
   if isDefined(hlEntity) and hlSlot ~= nil then
     local old = hlEntity
     local oldSlot = hlSlot
+    local wasDirect = hlDirect
     pcall(function()
-      QuickHackHighlight.Apply(old, oldSlot, false)
+      if wasDirect then
+        QuickHackHighlight.ApplyDirect(old, oldSlot, false)
+      else
+        QuickHackHighlight.Apply(old, oldSlot, false)
+      end
     end)
   end
   hlEntity = nil
   hlKey = nil
   hlSlot = nil
   if entity ~= nil and slot ~= nil then
+    local direct = hoverCfg() ~= nil and hoverCfg().method ~= 1
     local ok, applied = pcall(function()
+      if direct then
+        return QuickHackHighlight.ApplyDirect(entity, slot, true)
+      end
       return QuickHackHighlight.Apply(entity, slot, true)
     end)
     if ok and applied == true then
       hlEntity = entity
       hlKey = entityIdKey(entity)
       hlSlot = slot
+      hlDirect = direct
     elseif not hlErrorPrinted then
       hlErrorPrinted = true
       print("QuickHack: highlight failed: " .. tostring(applied))

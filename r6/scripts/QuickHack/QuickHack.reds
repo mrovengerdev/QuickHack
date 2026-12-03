@@ -203,6 +203,30 @@ public class QuickHackHighlight extends IScriptable {
     return EFocusOutlineType.INVALID;
   }
 
+  // Direct path: talks to the vision system only. No ForceVisionApperanceEvent,
+  // so none of the vision component's stack / HUD refresh / reveal handling
+  // runs for the target. Outline-only (fill 0). slot = outline palette index.
+  public final static func ApplyDirect(target: ref<GameObject>, slot: Int32, on: Bool) -> Bool {
+    let appearance: VisionAppearance;
+    let vision: ref<VisionModeSystem>;
+    if !IsDefined(target) || slot < 1 || slot > 7 {
+      return false;
+    };
+    vision = GameInstance.GetVisionModeSystem(target.GetGame());
+    if !IsDefined(vision) {
+      return false;
+    };
+    if on {
+      appearance.fill = 0;
+      appearance.outline = slot;
+      appearance.showThroughWalls = false;
+      vision.ForceVisionAppearance(target, appearance, 0.15);
+    } else {
+      vision.CancelForceVisionAppearance(target, 0.15);
+    };
+    return true;
+  }
+
   // Outline-only (no fill) forced highlight through the same
   // ForceVisionApperanceEvent path the game uses for focus mode and Ping.
   // Remove with the same slot that applied it.

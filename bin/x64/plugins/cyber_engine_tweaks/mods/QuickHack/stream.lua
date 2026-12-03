@@ -15,7 +15,7 @@ local BAR_SCALE = 1.0
 local MIN_SCALE = 0.70
 local MAX_SCALE = 1.50
 local CFG = "bin/x64/plugins/cyber_engine_tweaks/mods/QuickHack/stream.cfg"
-local CFG_VER = 8
+local CFG_VER = 9
 local FONT = "base\\gameplay\\gui\\fonts\\industry\\industry.inkfontfamily"
 
 local color = { r = 1.5, g = 0.0, b = 0.0 }
@@ -26,7 +26,7 @@ local opacity = 0.82
 -- Sticky targeting + hover highlight settings (build 104).
 local hover = {
   stickyDeg = 2.5,    -- 0 = sticky targeting off
-  hlGuard = true,     -- ignore loose look-at hits on the outlined target
+  method = 0,         -- 0 = direct vision-system outline, 1 = vision event (builds 104-110)
   strictHover = false, -- opt-in: only the visible look-at acquires (no near / looser fallbacks)
   on = true,          -- Hover Highlighting toggle
   scheme = 0,         -- 0 = blue/red by hackable, 1 = per object type
@@ -80,7 +80,7 @@ local function rowToken(index)
 end
 
 local function hoverToken()
-  return string.format(" sticky=%.1f strict=%d hlguard=%d hl=%d hlscheme=%d hlblue=%d hlred=%d hlhuman=%d hlobject=%d hlcar=%d", hover.stickyDeg, hover.strictHover and 1 or 0, hover.hlGuard and 1 or 0, hover.on and 1 or 0, hover.scheme, hover.slotBlue, hover.slotRed, hover.slotHuman, hover.slotObject, hover.slotCar)
+  return string.format(" sticky=%.1f strict=%d hlmethod=%d hl=%d hlscheme=%d hlblue=%d hlred=%d hlhuman=%d hlobject=%d hlcar=%d", hover.stickyDeg, hover.strictHover and 1 or 0, hover.method, hover.on and 1 or 0, hover.scheme, hover.slotBlue, hover.slotRed, hover.slotHuman, hover.slotObject, hover.slotCar)
 end
 
 local function saveCfg()
@@ -139,7 +139,7 @@ local function loadCfg()
   end
   hover.stickyDeg = clamp(num("sticky") or hover.stickyDeg, 0, STICKY_MAX)
   hover.strictHover = num("strict") == 1
-  hover.hlGuard = num("hlguard") ~= 0
+  hover.method = (num("hlmethod") == 1) and 1 or 0
   if string.match(text or "", "%shl=0") then
     hover.on = false
   end
@@ -709,6 +709,7 @@ function Stream.drawSettings()
     if type(barNext) == "boolean" and (barHit == true or barNext ~= barOn) and barNext ~= barOn then
       Stream.setBarOn(barNext)
     end
+    if barOn then
     label("Size")
     local nscale, scaleOk = slider("Bar size##scale", BAR_SCALE, MIN_SCALE, MAX_SCALE, "%.2f")
     if scaleOk then
@@ -738,37 +739,37 @@ function Stream.drawSettings()
       Stream.resetRows()
     end
 
+    end
+
     ImGui.Spacing()
     section("STICKY TARGETING")
-    label("Sticky range (degrees around crosshair, 0 = off)")
-    local nsticky, stickyOk = slider("Sticky range##sticky", hover.stickyDeg, 0.0, STICKY_MAX, "%.1f")
-    if stickyOk then
-      hover.stickyDeg = clamp(math.floor(nsticky * 2 + 0.5) / 2, 0.0, STICKY_MAX)
-      changed = true
-    end
-    local strictNext = ImGui.Checkbox("Strict hover (only the crosshair look-at acquires)", hover.strictHover)
+    -- Strict hover is the same as sticky range 0: no sticky hold, hover rules as in build 103.
+    local strictNext = ImGui.Checkbox("Strict hover (no sticky hold)", hover.strictHover)
     if type(strictNext) == "boolean" and strictNext ~= hover.strictHover then
       hover.strictHover = strictNext
       changed = true
     end
-    ImGui.Text("A hovered target stays hackable while it is within this angle of your crosshair.")
-    local gray = pcall(function()
-      ImGui.PushStyleColor(ImGuiCol.Text, 0.75, 0.75, 0.75, 1.0)
-    end)
-    ImGui.Text("Sticky targeting feels best with Hover Highlighting enabled.")
-    if gray then
-      pcall(function()
-        ImGui.PopStyleColor()
+    if not hover.strictHover then
+      label("Sticky range (degrees around crosshair, 0 = off)")
+      local nsticky, stickyOk = slider("Sticky range##sticky", hover.stickyDeg, 0.0, STICKY_MAX, "%.1f")
+      if stickyOk then
+        hover.stickyDeg = clamp(math.floor(nsticky * 2 + 0.5) / 2, 0.0, STICKY_MAX)
+        changed = true
+      end
+      ImGui.Text("A hovered target stays hackable while it is within this angle of your crosshair.")
+      local gray = pcall(function()
+        ImGui.PushStyleColor(ImGuiCol.Text, 0.75, 0.75, 0.75, 1.0)
       end)
+      ImGui.Text("Sticky targeting feels best with Hover Highlighting enabled.")
+      if gray then
+        pcall(function()
+          ImGui.PopStyleColor()
+        end)
+      end
     end
 
     ImGui.Spacing()
     section("HOVER HIGHLIGHTING")
-    local guardNext = ImGui.Checkbox("Highlight guard (outlined target is not re-acquired by loose look-at)", hover.hlGuard)
-    if type(guardNext) == "boolean" and guardNext ~= hover.hlGuard then
-      hover.hlGuard = guardNext
-      changed = true
-    end
     local hlNext, hlHit = ImGui.Checkbox("Hover Highlighting", hover.on)
     if type(hlNext) == "boolean" and hlNext ~= hover.on then
       hover.on = hlNext
@@ -794,6 +795,7 @@ function Stream.drawSettings()
       end
       return picked
     end
+    if hover.on then
     local schemeBlue = ImGui.RadioButton("Blue when hackable / red when not", hover.scheme == 0)
     if schemeBlue == true and hover.scheme ~= 0 then
       hover.scheme = 0
@@ -804,7 +806,6 @@ function Stream.drawSettings()
       hover.scheme = 1
       changed = true
     end
-    ImGui.Text("The game outlines objects with 7 fixed colors, not free RGB.")
     local function pick(title, key, id)
       local v = colorButtons(title, hover[key], id)
       if v ~= hover[key] then
@@ -820,6 +821,17 @@ function Stream.drawSettings()
       pick("Object", "slotObject", "hlobject")
       pick("Car", "slotCar", "hlcar")
     end
+    local mDirect = ImGui.RadioButton("Highlight method: direct (default)", hover.method == 0)
+    if mDirect == true and hover.method ~= 0 then
+      hover.method = 0
+      changed = true
+    end
+    local mEvent = ImGui.RadioButton("Highlight method: vision event (old)", hover.method == 1)
+    if mEvent == true and hover.method ~= 1 then
+      hover.method = 1
+      changed = true
+    end
+    end
 
     ImGui.Spacing()
     section("QUICKHACK CONSOLE")
@@ -828,6 +840,7 @@ function Stream.drawSettings()
       Stream.setStreamOn(streamNext)
     end
 
+    if streamOn then
     label("Color presets")
     local function near(a, b)
       return math.abs(color.r - a) < 0.02 and math.abs(color.g - b[1]) < 0.02 and math.abs(color.b - b[2]) < 0.02
@@ -908,6 +921,7 @@ function Stream.drawSettings()
     if scrollOk then
       SCROLL_PX_PER_SEC = clamp(nscroll, MIN_SCROLL, MAX_SCROLL)
       changed = true
+    end
     end
 
     if changed then
