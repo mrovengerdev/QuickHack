@@ -78,7 +78,7 @@ public class QuickHackCrosshair extends IScriptable {
   }
 }
 
-// Sticky targeting + hover highlight helpers.
+// Sticky targeting + hover outline helpers.
 public class QuickHackSticky extends IScriptable {
   // Angle in degrees between the camera's forward ray and the line from the
   // camera to the target (lifted by zOffset). A true circular cone around the
@@ -227,7 +227,7 @@ public class QuickHackHighlight extends IScriptable {
     return true;
   }
 
-  // Outline-only (no fill) forced highlight through the same
+  // Outline-only (no fill) forced outline through the same
   // ForceVisionApperanceEvent path the game uses for focus mode and Ping.
   // Remove with the same slot that applied it.
   public final static func Apply(target: ref<GameObject>, slot: Int32, on: Bool) -> Bool {

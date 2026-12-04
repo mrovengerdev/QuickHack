@@ -374,7 +374,7 @@ local HOVER_DEG = 2.0
 
 -- lookAtObject returns the game's look-at and a path tag (look-visible, then
 -- look-any, then look-wrap). strict skips the looser queries; callers pass false.
--- The build 113 rule lives in hoveredNow, not here.
+-- The build 114 rule lives in hoveredNow, not here.
 local function lookAtObject(strict)
   local player = Game.GetPlayer()
   if not isDefined(player) then
@@ -466,24 +466,26 @@ local function bodyAngle(entity)
   return 999
 end
 
--- Highlight off: build 103/112 loose path (look-visible, look-any, look-wrap,
--- then the 2-degree near fallback). Highlight on (config enabled and an entity
--- outlined): only look-visible acquires. A loose hit on the outlined entity is
--- always a miss, including the near fallback (build 110 guard, extended).
+-- Outlining off: build 103/112 loose path (look-visible, look-any, look-wrap,
+-- then the 2-degree near fallback), except a loose hit on an entity whose
+-- outline is still up (hlEntity) is a miss. Outlining on: only look-visible
+-- acquires, every entity, every frame. The rule follows the setting, not
+-- whether an outline is currently applied, so a stationary crosshair cannot
+-- flicker the target on and off.
 local function hoveredNow()
   local cfg = hoverCfg()
-  local hlOn = cfg ~= nil and cfg.on == true and isDefined(hlEntity)
+  local outlineOn = cfg ~= nil and cfg.on == true
   local function dropLoose(entity, path)
-    local onOutlined = isDefined(hlEntity) and sameEntity(entity, hlEntity)
-    if not onOutlined and not hlOn then
+    local fading = isDefined(hlEntity) and sameEntity(entity, hlEntity)
+    if not outlineOn and not fading then
       return false
     end
-    if onOutlined then
+    if fading then
       local key = entityIdKey(entity) or ""
       local tag = tostring(path) .. "|" .. key
       if tag ~= lastGuardTag then
         lastGuardTag = tag
-        print(string.format("QuickHack: guard dropped %s on highlighted target body=%.1f", tostring(path), bodyAngle(entity)))
+        print(string.format("QuickHack: guard dropped %s on outlined target body=%.1f", tostring(path), bodyAngle(entity)))
       end
     end
     return true
@@ -494,7 +496,7 @@ local function hoveredNow()
       return looked, path or "look"
     end
   end
-  if hlOn then
+  if outlineOn then
     return nil, nil
   end
   local cross, angle = closestObject()
@@ -630,7 +632,7 @@ local function setHighlight(entity, slot)
         QuickHackHighlight.Apply(old, oldSlot, false)
       end
     end)
-    print(string.format("QuickHack: highlight cancel %s", wasDirect and "direct" or "event"))
+    print(string.format("QuickHack: outline cancel %s", wasDirect and "direct" or "event"))
   end
   hlEntity = nil
   hlKey = nil
@@ -650,13 +652,13 @@ local function setHighlight(entity, slot)
       hlDirect = direct
     elseif not hlErrorPrinted then
       hlErrorPrinted = true
-      print("QuickHack: highlight failed: " .. tostring(applied))
+      print("QuickHack: outline failed: " .. tostring(applied))
     end
   end
 end
 
--- Highlights the active target (hovered or sticky) with an outline-only
--- forced highlight; removed when the target changes, drops, or the toggle is off.
+-- Outlines the active target (hovered or sticky); removed when the target
+-- changes, drops, or the outlining toggle is off.
 local function updateHighlight(now, active)
   local cfg = hoverCfg()
   if cfg == nil or cfg.on ~= true or not active or not isDefined(hoveredEntity) then
@@ -732,7 +734,7 @@ local function noteTarget(entity, path)
   local hl = (cfg ~= nil and cfg.on == true) and 1 or 0
   local method = (cfg ~= nil and cfg.method == 1) and "event" or "direct"
   local sticky = (cfg ~= nil and cfg.stickyOn == true) and "on" or "off"
-  print(string.format("QuickHack: target %s path=%s body=%.1f hl=%d hlmatch=%s method=%s sticky=%s", kind, path or "none", body, hl, tostring(hlmatch), method, sticky))
+  print(string.format("QuickHack: target %s path=%s body=%.1f outline=%d outmatch=%s method=%s sticky=%s", kind, path or "none", body, hl, tostring(hlmatch), method, sticky))
 end
 
 local function acquire(entity, source)

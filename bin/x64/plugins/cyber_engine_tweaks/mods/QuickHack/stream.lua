@@ -23,12 +23,12 @@ local streamOn = true
 local barOn = true
 local opacity = 0.82
 
--- Sticky targeting + hover highlight settings (build 104).
+-- Sticky targeting + hover outline settings (build 104).
 local hover = {
   stickyDeg = 2.5,    -- 0 = sticky targeting off
   method = 0,         -- 0 = direct vision-system outline, 1 = vision event (builds 104-110)
   stickyOn = false,   -- "Enable sticky targeting" (off = build 103 hover only)
-  on = true,          -- Hover Highlighting toggle
+  on = true,          -- Hover Outlining toggle
   scheme = 0,         -- 0 = blue/red by hackable, 1 = per object type
   slotBlue = 6,       -- palette slot used as "hackable" blue
   slotRed = 2,        -- palette slot used as "not hackable" red
@@ -765,7 +765,7 @@ function Stream.drawSettings()
       local gray = pcall(function()
         ImGui.PushStyleColor(ImGuiCol.Text, 0.75, 0.75, 0.75, 1.0)
       end)
-      ImGui.Text("Sticky targeting feels best with Hover Highlighting enabled.")
+      ImGui.Text("Sticky targeting feels best with Hover Outlining enabled.")
       if gray then
         pcall(function()
           ImGui.PopStyleColor()
@@ -774,8 +774,8 @@ function Stream.drawSettings()
     end
 
     ImGui.Spacing()
-    section("HOVER HIGHLIGHTING")
-    local hlNext, hlHit = ImGui.Checkbox("Hover Highlighting", hover.on)
+    section("HOVER OUTLINING")
+    local hlNext, hlHit = ImGui.Checkbox("Hover Outlining", hover.on)
     if type(hlNext) == "boolean" and hlNext ~= hover.on then
       hover.on = hlNext
       changed = true
@@ -826,12 +826,12 @@ function Stream.drawSettings()
       pick("Object", "slotObject", "hlobject")
       pick("Car", "slotCar", "hlcar")
     end
-    local mDirect = ImGui.RadioButton("Highlight method: direct (default)", hover.method == 0)
+    local mDirect = ImGui.RadioButton("Outline method: direct (default)", hover.method == 0)
     if mDirect == true and hover.method ~= 0 then
       hover.method = 0
       changed = true
     end
-    local mEvent = ImGui.RadioButton("Highlight method: vision event (old)", hover.method == 1)
+    local mEvent = ImGui.RadioButton("Outline method: vision event (old)", hover.method == 1)
     if mEvent == true and hover.method ~= 1 then
       hover.method = 1
       changed = true
