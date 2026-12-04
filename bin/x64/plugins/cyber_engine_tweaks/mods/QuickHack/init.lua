@@ -87,7 +87,7 @@ registerForEvent("onInit", function()
   Cast.install()
   Target.install()
   Hud.install()
-  print("QuickHack ready build 103")
+  print("QuickHack ready build 121")
 end)
 
 registerForEvent("onOverlayOpen", function()
@@ -101,6 +101,15 @@ end)
 local updateErrorPrinted = false
 local barShown = true
 
+-- Build 120: no per-frame closures; run passes one argument through pcall.
+local function run(name, fn, arg)
+  local ok, err = pcall(fn, arg)
+  if not ok and not updateErrorPrinted then
+    updateErrorPrinted = true
+    print("QuickHack: " .. name .. " failed: " .. tostring(err))
+  end
+end
+
 registerForEvent("onUpdate", function(dt)
   local player = Game.GetPlayer()
   if player == nil or not IsDefined(player) then
@@ -108,40 +117,21 @@ registerForEvent("onUpdate", function(dt)
     Stream.invalidate()
     return
   end
-  local function run(name, fn)
-    local ok, err = pcall(fn)
-    if not ok and not updateErrorPrinted then
-      updateErrorPrinted = true
-      print("QuickHack: " .. name .. " failed: " .. tostring(err))
-    end
-  end
   local barOn = Stream.isBarOn()
   if not barOn and barShown then
     Hud.destroy()
   end
   barShown = barOn
   if barOn then
-    run("hud ensure", function()
-      Hud.ensure()
-    end)
+    run("hud ensure", Hud.ensure)
   end
-  run("target", function()
-    Target.tick(dt)
-  end)
-  run("dilation", function()
-    Cast.tickDilation()
-  end)
+  run("target", Target.tick, dt)
+  run("dilation", Cast.tickDilation)
   if barOn then
-    run("hud refresh", function()
-      Hud.refresh()
-    end)
-    run("hud fx", function()
-      Hud.tick(dt)
-    end)
+    run("hud refresh", Hud.refresh)
+    run("hud fx", Hud.tick, dt)
   end
-  run("stream", function()
-    Stream.tick(dt)
-  end)
+  run("stream", Stream.tick, dt)
 end)
 
 registerForEvent("onDraw", function()
@@ -151,6 +141,7 @@ registerForEvent("onDraw", function()
 end)
 
 registerForEvent("onShutdown", function()
+  pcall(Target.clearHighlights, "shutdown")
   pcall(function()
     Stream.destroy()
   end)

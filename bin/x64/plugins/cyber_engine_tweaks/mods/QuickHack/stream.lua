@@ -1,4 +1,5 @@
 local Stream = {}
+local Dbg = require("qhdebug")
 
 local LINES = 16
 local LINE_H = 20
@@ -15,13 +16,30 @@ local BAR_SCALE = 1.0
 local MIN_SCALE = 0.70
 local MAX_SCALE = 1.50
 local CFG = "bin/x64/plugins/cyber_engine_tweaks/mods/QuickHack/stream.cfg"
-local CFG_VER = 4
+local CFG_VER = 15
 local FONT = "base\\gameplay\\gui\\fonts\\industry\\industry.inkfontfamily"
 
 local color = { r = 1.5, g = 0.0, b = 0.0 }
 local streamOn = true
 local barOn = true
 local opacity = 0.82
+
+-- Sticky targeting + hover outline settings (build 104).
+local hover = {
+  stickyDeg = 2.5,    -- 0 = sticky targeting off
+  stickyOn = false,   -- "Enable sticky targeting" (off = build 103 hover only)
+  on = true,          -- Hover Outlining toggle
+  scheme = 0,         -- 0 = blue/red by hackable, 1 = per object type
+  slotBlue = 6,       -- palette slot used as "hackable" blue
+  slotRed = 2,        -- palette slot used as "not hackable" red
+  slotHuman = 6,
+  slotObject = 5,
+  slotCar = 4,
+  fillOn = true,      -- Highlighting: fill on quickhack execute
+  fillColor = 6,      -- Highlight color slot, independent of the outline
+  debug = false,      -- "Enable Debug Logs" (v14; off by default)
+}
+local STICKY_MAX = 30.0
 
 local canvas = nil
 local parent = nil
@@ -64,13 +82,17 @@ local function rowToken(index)
   return string.format(" r%d=%.1f,%.1f", index, pos.x, pos.y)
 end
 
+local function hoverToken()
+  return string.format(" sticky=%.1f sticon=%d hl=%d hlscheme=%d hlblue=%d hlred=%d hlhuman=%d hlobject=%d hlcar=%d hfill=%d hfcol=%d dbg=%d", hover.stickyDeg, hover.stickyOn and 1 or 0, hover.on and 1 or 0, hover.scheme, hover.slotBlue, hover.slotRed, hover.slotHuman, hover.slotObject, hover.slotCar, hover.fillOn and 1 or 0, hover.fillColor, hover.debug and 1 or 0)
+end
+
 local function saveCfg()
   local file = io.open(CFG, "w")
   if file == nil then
     return
   end
   file:write(string.format("v%d %.4f %.4f %.4f %.4f %.1f scroll=%.1f scale=%.3f stream=%d bar=%d", CFG_VER, color.r, color.g, color.b, opacity, CHARS_PER_SEC, SCROLL_PX_PER_SEC, BAR_SCALE, streamOn and 1 or 0, barOn and 1 or 0))
-  file:write(rowToken(1) .. rowToken(2) .. "\n")
+  file:write(rowToken(1) .. rowToken(2) .. hoverToken() .. "\n")
   file:close()
 end
 
@@ -108,6 +130,64 @@ local function loadCfg()
   if scale ~= nil then
     BAR_SCALE = clamp(tonumber(scale) or BAR_SCALE, MIN_SCALE, MAX_SCALE)
   end
+  local function num(key)
+    return tonumber(string.match(text or "", "%s" .. key .. "=(%-?[%d%.]+)"))
+  end
+  local function slotOf(key, fallback)
+    local v = num(key)
+    if v == nil then
+      return fallback
+    end
+    return math.floor(clamp(v, 1, 7) + 0.5)
+  end
+  hover.stickyDeg = clamp(num("sticky") or hover.stickyDeg, 0, STICKY_MAX)
+  hover.stickyOn = num("sticon") == 1
+  -- v15: the outline is always the vision event path. An old hlmethod key is ignored and not written back.
+  -- v14: debug logs, off by default. Older configs have no dbg key.
+  hover.debug = tonumber(ver) >= 14 and num("dbg") == 1
+  Dbg.on = hover.debug
+  if tonumber(ver) < 10 then
+    -- v10: sticky targeting is opt-in and off by default; its range resets to 2.5 once.
+    hover.stickyOn = false
+    hover.stickyDeg = 2.5
+  end
+  if Dbg.on then
+    print(string.format("QuickHack: sticky enabled=%s range=%.1f", tostring(hover.stickyOn), hover.stickyDeg))
+  end
+  if string.match(text or "", "%shl=0") then
+    hover.on = false
+  end
+  hover.scheme = (num("hlscheme") == 1) and 1 or 0
+  hover.slotBlue = slotOf("hlblue", hover.slotBlue)
+  hover.slotRed = slotOf("hlred", hover.slotRed)
+  hover.slotHuman = slotOf("hlhuman", hover.slotHuman)
+  hover.slotObject = slotOf("hlobject", hover.slotObject)
+  hover.slotCar = slotOf("hlcar", hover.slotCar)
+  if num("hfill") == 0 then
+    hover.fillOn = false
+  end
+  if tonumber(ver) < 11 then
+    -- v11: Highlighting defaults on. hfill does not match hl= or hlmethod=.
+    hover.fillOn = true
+  end
+  if tonumber(ver) < 8 then
+    -- v8: default sticky range 12/8 -> 2.5. Only configs still on an old default move; custom values are kept.
+    local deg = hover.stickyDeg
+    if math.abs(deg - 12.0) < 0.01 or math.abs(deg - 8.0) < 0.01 then
+      hover.stickyDeg = 2.5
+    end
+  end
+  if tonumber(ver) < 6 then
+    -- v6: palette slots verified in game; reset to the new defaults.
+    hover.slotBlue, hover.slotRed = 6, 2
+    hover.slotHuman, hover.slotObject, hover.slotCar = 6, 5, 4
+  end
+  hover.fillColor = slotOf("hfcol", hover.fillColor)
+  if tonumber(ver) < 12 then
+    -- v12: highlight color starts as the hackable outline slot. hfcol does not match hl= / hfill=.
+    hover.fillColor = hover.slotBlue
+  end
+  -- v13: hfdur is not read and not written back. ver < 12 already ran above. hfill / hfcol stay.
   local ri = 1
   while ri <= 2 do
     local rx, ry = string.match(text or "", "%sr" .. ri .. "=(%-?[%d%.]+),(%-?[%d%.]+)")
@@ -232,7 +312,7 @@ local function titleOf(command)
       return s
     end
   end
-  if not titlePrinted then
+  if Dbg.on and not titlePrinted then
     titlePrinted = true
     print("QuickHack: stream title missing")
   end
@@ -590,6 +670,35 @@ function Stream.tick(dt)
   placeRows()
 end
 
+-- Color-coordinated button: tinted per color; the selected one is brighter and
+-- larger. Pushes are counted and popped one by one so no style leaks (text
+-- color is never changed).
+local function tintedButton(label, rgb, selected)
+  local k = selected and 1.0 or 0.55
+  local pushed = 0
+  pcall(function()
+    ImGui.PushStyleColor(ImGuiCol.Button, rgb[1] * k, rgb[2] * k, rgb[3] * k, 1.0)
+    pushed = pushed + 1
+    ImGui.PushStyleColor(ImGuiCol.ButtonHovered, rgb[1] * 0.85, rgb[2] * 0.85, rgb[3] * 0.85, 1.0)
+    pushed = pushed + 1
+    ImGui.PushStyleColor(ImGuiCol.ButtonActive, rgb[1], rgb[2], rgb[3], 1.0)
+    pushed = pushed + 1
+  end)
+  local hit
+  if selected then
+    hit = ImGui.Button(label, 104, 32)
+  else
+    hit = ImGui.Button(label, 84, 24)
+  end
+  while pushed > 0 do
+    pcall(function()
+      ImGui.PopStyleColor()
+    end)
+    pushed = pushed - 1
+  end
+  return hit
+end
+
 function Stream.drawSettings()
   local Cast = require("cast")
   if ImGui == nil or Cast.isOverlay() ~= true then
@@ -627,6 +736,7 @@ function Stream.drawSettings()
     if type(barNext) == "boolean" and (barHit == true or barNext ~= barOn) and barNext ~= barOn then
       Stream.setBarOn(barNext)
     end
+    if barOn then
     label("Size")
     local nscale, scaleOk = slider("Bar size##scale", BAR_SCALE, MIN_SCALE, MAX_SCALE, "%.2f")
     if scaleOk then
@@ -656,6 +766,104 @@ function Stream.drawSettings()
       Stream.resetRows()
     end
 
+    end
+
+    ImGui.Spacing()
+    section("STICKY TARGETING")
+    local stickyNext = ImGui.Checkbox("Enable sticky targeting", hover.stickyOn)
+    if type(stickyNext) == "boolean" and stickyNext ~= hover.stickyOn then
+      hover.stickyOn = stickyNext
+      changed = true
+    end
+    if hover.stickyOn then
+      label("Sticky range (degrees around crosshair)")
+      local nsticky, stickyOk = slider("Sticky range##sticky", hover.stickyDeg, 0.5, STICKY_MAX, "%.1f")
+      if stickyOk then
+        hover.stickyDeg = clamp(math.floor(nsticky * 2 + 0.5) / 2, 0.5, STICKY_MAX)
+        changed = true
+      end
+      ImGui.Text("A hovered target stays hackable while it is within this angle of your crosshair.")
+      local gray = pcall(function()
+        ImGui.PushStyleColor(ImGuiCol.Text, 0.75, 0.75, 0.75, 1.0)
+      end)
+      ImGui.Text("Sticky targeting feels best with Hover Outlining enabled.")
+      if gray then
+        pcall(function()
+          ImGui.PopStyleColor()
+        end)
+      end
+    end
+
+    ImGui.Spacing()
+    section("HOVER OUTLINING")
+    local hlNext, hlHit = ImGui.Checkbox("Hover Outlining", hover.on)
+    if type(hlNext) == "boolean" and hlNext ~= hover.on then
+      hover.on = hlNext
+      changed = true
+    end
+    local SLOT_NAMES = { "Green", "Red", "Light Blue", "Orange", "Yellow", "Blue", "White" }
+    local SLOT_RGB = {
+      { 0.10, 0.70, 0.20 }, { 0.80, 0.10, 0.10 }, { 0.55, 0.65, 0.72 }, { 0.90, 0.50, 0.10 },
+      { 0.85, 0.80, 0.10 }, { 0.15, 0.30, 0.90 }, { 0.90, 0.90, 0.90 },
+    }
+    -- Row of color buttons (like the stream color presets); the selected one
+    -- is brighter and larger.
+    local function colorButtons(title, value, id)
+      ImGui.Text(title)
+      local picked = value
+      for i = 1, 7 do
+        if tintedButton(SLOT_NAMES[i] .. "##" .. id .. i, SLOT_RGB[i], i == value) then
+          picked = i
+        end
+        if i < 7 then
+          ImGui.SameLine()
+        end
+      end
+      return picked
+    end
+    if hover.on then
+    local schemeBlue = ImGui.RadioButton("Blue when hackable / red when not", hover.scheme == 0)
+    if schemeBlue == true and hover.scheme ~= 0 then
+      hover.scheme = 0
+      changed = true
+    end
+    local schemeType = ImGui.RadioButton("Color per object type", hover.scheme == 1)
+    if schemeType == true and hover.scheme ~= 1 then
+      hover.scheme = 1
+      changed = true
+    end
+    local function pick(title, key, id)
+      local v = colorButtons(title, hover[key], id)
+      if v ~= hover[key] then
+        hover[key] = v
+        changed = true
+      end
+    end
+    if hover.scheme == 0 then
+      pick("Hackable", "slotBlue", "hlblue")
+      pick("Not hackable", "slotRed", "hlred")
+    else
+      pick("Human", "slotHuman", "hlhuman")
+      pick("Object", "slotObject", "hlobject")
+      pick("Car", "slotCar", "hlcar")
+    end
+    end
+
+    ImGui.Spacing()
+    section("HIGHLIGHTING")
+    local fillNext, fillHit = ImGui.Checkbox("Highlighting (fill on quickhack execute)", hover.fillOn)
+    if type(fillNext) == "boolean" and fillNext ~= hover.fillOn then
+      hover.fillOn = fillNext
+      changed = true
+    end
+    if hover.fillOn then
+      local picked = colorButtons("Highlight color", hover.fillColor, "hfcol")
+      if picked ~= hover.fillColor then
+        hover.fillColor = picked
+        changed = true
+      end
+    end
+
     ImGui.Spacing()
     section("QUICKHACK CONSOLE")
     local streamNext, streamHit = ImGui.Checkbox("Show console output", streamOn)
@@ -663,39 +871,67 @@ function Stream.drawSettings()
       Stream.setStreamOn(streamNext)
     end
 
+    if streamOn then
     label("Color presets")
-    if ImGui.Button("RED") then
-      color.r, color.g, color.b = 1.5, 0.0, 0.0
-      changed = true
+    local function near(a, b)
+      return math.abs(color.r - a) < 0.02 and math.abs(color.g - b[1]) < 0.02 and math.abs(color.b - b[2]) < 0.02
     end
-    ImGui.SameLine()
-    if ImGui.Button("TEAL") then
-      color.r, color.g, color.b = 0.0, 1.5, 1.15
-      changed = true
-    end
-    ImGui.SameLine()
-    if ImGui.Button("GREEN") then
-      color.r, color.g, color.b = 0.0, 1.5, 0.0
-      changed = true
-    end
-    ImGui.SameLine()
-    if ImGui.Button("YELLOW") then
-      color.r, color.g, color.b = 1.5, 1.5, 0.0
-      changed = true
+    local presets = {
+      { "RED", 1.5, 0.0, 0.0, { 1.0, 0.1, 0.1 } },
+      { "TEAL", 0.0, 1.5, 1.15, { 0.0, 0.85, 0.7 } },
+      { "GREEN", 0.0, 1.5, 0.0, { 0.1, 0.85, 0.1 } },
+      { "YELLOW", 1.5, 1.5, 0.0, { 0.95, 0.9, 0.1 } },
+    }
+    for pi, preset in ipairs(presets) do
+      local sel = near(preset[2], { preset[3], preset[4] })
+      if tintedButton(preset[1], preset[5], sel) then
+        color.r, color.g, color.b = preset[2], preset[3], preset[4]
+        changed = true
+      end
+      if pi < #presets then
+        ImGui.SameLine()
+      end
     end
 
     label("Custom color")
+    local tinted = pcall(function()
+      ImGui.PushStyleColor(ImGuiCol.SliderGrab, 1.0, 0.2, 0.2, 1.0)
+      ImGui.PushStyleColor(ImGuiCol.SliderGrabActive, 1.0, 0.2, 0.2, 1.0)
+    end)
     local nr, rOk = slider("Red##chan", color.r, 0.0, 1.5)
+    if tinted then
+      pcall(function()
+        ImGui.PopStyleColor(2)
+      end)
+    end
     if rOk then
       color.r = nr
       changed = true
     end
+    local tinted = pcall(function()
+      ImGui.PushStyleColor(ImGuiCol.SliderGrab, 0.2, 0.9, 0.2, 1.0)
+      ImGui.PushStyleColor(ImGuiCol.SliderGrabActive, 0.2, 0.9, 0.2, 1.0)
+    end)
     local ng, gOk = slider("Green##chan", color.g, 0.0, 1.5)
+    if tinted then
+      pcall(function()
+        ImGui.PopStyleColor(2)
+      end)
+    end
     if gOk then
       color.g = ng
       changed = true
     end
+    local tinted = pcall(function()
+      ImGui.PushStyleColor(ImGuiCol.SliderGrab, 0.3, 0.5, 1.0, 1.0)
+      ImGui.PushStyleColor(ImGuiCol.SliderGrabActive, 0.3, 0.5, 1.0, 1.0)
+    end)
     local nb, bOk = slider("Blue##chan", color.b, 0.0, 1.5)
+    if tinted then
+      pcall(function()
+        ImGui.PopStyleColor(2)
+      end)
+    end
     if bOk then
       color.b = nb
       changed = true
@@ -715,6 +951,15 @@ function Stream.drawSettings()
     local nscroll, scrollOk = slider("Scroll (pixels/sec)##rate", SCROLL_PX_PER_SEC, MIN_SCROLL, MAX_SCROLL, "%.0f")
     if scrollOk then
       SCROLL_PX_PER_SEC = clamp(nscroll, MIN_SCROLL, MAX_SCROLL)
+      changed = true
+    end
+    end
+
+    ImGui.Spacing()
+    local dbgNext = ImGui.Checkbox("Enable Debug Logs", hover.debug)
+    if type(dbgNext) == "boolean" and dbgNext ~= hover.debug then
+      hover.debug = dbgNext
+      Dbg.on = dbgNext
       changed = true
     end
 
@@ -761,6 +1006,10 @@ function Stream.resetRows()
   rowPos[1] = nil
   rowPos[2] = nil
   saveCfg()
+end
+
+function Stream.hover()
+  return hover
 end
 
 function Stream.invalidate()

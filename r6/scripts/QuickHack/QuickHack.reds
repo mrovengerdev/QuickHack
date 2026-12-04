@@ -78,6 +78,268 @@ public class QuickHackCrosshair extends IScriptable {
   }
 }
 
+// Sticky targeting + hover outline helpers.
+public class QuickHackSticky extends IScriptable {
+  // Angle in degrees between the camera's forward ray and the line from the
+  // camera to the target (lifted by zOffset). A true circular cone around the
+  // crosshair. 999 when it cannot be computed.
+  public final static func AngleTo(player: ref<GameObject>, target: ref<GameObject>, zOffset: Float) -> Float {
+    let cam: ref<CameraSystem>;
+    let xform: Transform;
+    let origin: Vector4;
+    let toTarget: Vector4;
+    let forward: Vector4;
+    let dot: Float;
+    if !IsDefined(player) || !IsDefined(target) {
+      return 999.00;
+    };
+    cam = GameInstance.GetCameraSystem(player.GetGame());
+    if !IsDefined(cam) || !cam.GetActiveCameraWorldTransform(xform) {
+      return 999.00;
+    };
+    origin = Transform.GetPosition(xform);
+    toTarget = target.GetWorldPosition() - origin;
+    toTarget.Z += zOffset;
+    if Vector4.Length(toTarget) < 0.01 {
+      return 0.00;
+    };
+    toTarget = Vector4.Normalize(toTarget);
+    forward = Vector4.Normalize(cam.GetActiveCameraForward());
+    dot = ClampF(Vector4.Dot(forward, toTarget), -1.00, 1.00);
+    // AcosF returns radians (build 104 treated it as degrees, so the cone was ~57x too wide).
+    return AcosF(dot) * 57.29578;
+  }
+
+  // Offset (axis 0=x,1=y,2=z) from the target's origin to the point on the
+  // crosshair ray at the target's distance: where the player is aiming on the
+  // object. Used as a second anchor so big objects measure from the aimed spot.
+  public final static func AnchorOffset(player: ref<GameObject>, target: ref<GameObject>, axis: Int32) -> Float {
+    let cam: ref<CameraSystem>;
+    let xform: Transform;
+    let origin: Vector4;
+    let point: Vector4;
+    let off: Vector4;
+    let dist: Float;
+    if !IsDefined(player) || !IsDefined(target) {
+      return 0.00;
+    };
+    cam = GameInstance.GetCameraSystem(player.GetGame());
+    if !IsDefined(cam) || !cam.GetActiveCameraWorldTransform(xform) {
+      return 0.00;
+    };
+    origin = Transform.GetPosition(xform);
+    dist = Vector4.Distance(origin, target.GetWorldPosition());
+    point = origin + Vector4.Normalize(cam.GetActiveCameraForward()) * dist;
+    off = point - target.GetWorldPosition();
+    if axis == 0 {
+      return off.X;
+    };
+    if axis == 1 {
+      return off.Y;
+    };
+    return off.Z;
+  }
+
+  // Angle in degrees to the point (target origin + offset).
+  public final static func AngleToAnchor(player: ref<GameObject>, target: ref<GameObject>, ox: Float, oy: Float, oz: Float) -> Float {
+    let cam: ref<CameraSystem>;
+    let xform: Transform;
+    let toPoint: Vector4;
+    let forward: Vector4;
+    if !IsDefined(player) || !IsDefined(target) {
+      return 999.00;
+    };
+    cam = GameInstance.GetCameraSystem(player.GetGame());
+    if !IsDefined(cam) || !cam.GetActiveCameraWorldTransform(xform) {
+      return 999.00;
+    };
+    toPoint = target.GetWorldPosition() + new Vector4(ox, oy, oz, 0.00) - Transform.GetPosition(xform);
+    if Vector4.Length(toPoint) < 0.01 {
+      return 0.00;
+    };
+    forward = Vector4.Normalize(cam.GetActiveCameraForward());
+    return AcosF(ClampF(Vector4.Dot(forward, Vector4.Normalize(toPoint)), -1.00, 1.00)) * 57.29578;
+  }
+
+  public final static func DistanceTo(player: ref<GameObject>, target: ref<GameObject>) -> Float {
+    if !IsDefined(player) || !IsDefined(target) {
+      return 9999.00;
+    };
+    return Vector4.Distance(player.GetWorldPosition(), target.GetWorldPosition());
+  }
+
+  public final static func MaxRange() -> Float {
+    return SNameplateRangesData.GetMaxDisplayRange();
+  }
+
+  public final static func Visible(player: ref<GameObject>, target: ref<GameObject>) -> Bool {
+    if !IsDefined(player) || !IsDefined(target) {
+      return false;
+    };
+    return GameInstance.GetTargetingSystem(player.GetGame()).IsVisibleTarget(player, target);
+  }
+}
+
+public class QuickHackHighlight extends IScriptable {
+  // The game's outline colors are palette slots, not RGB. Slot -> the
+  // EFocusOutlineType the game maps to that palette slot (GetOutlineColorIndex).
+  public final static func OutlineForSlot(slot: Int32) -> EFocusOutlineType {
+    switch slot {
+      case 1:
+        return EFocusOutlineType.FRIENDLY;
+      case 2:
+        return EFocusOutlineType.HOSTILE;
+      case 3:
+        return EFocusOutlineType.NEUTRAL;
+      case 4:
+        return EFocusOutlineType.WEAKSPOT;
+      case 5:
+        return EFocusOutlineType.QUEST;
+      case 6:
+        return EFocusOutlineType.ITEM;
+      case 7:
+        return EFocusOutlineType.DISTRACTION;
+    };
+    return EFocusOutlineType.INVALID;
+  }
+
+  // Outline-only (no fill) forced outline through the same
+  // ForceVisionApperanceEvent path the game uses for focus mode and Ping.
+  // Build 121: the only outline path (no direct native calls), so Ping and
+  // other highlights stay on the vision component's stack and come back when
+  // this entry is removed. Instant: zero transitions. Remove with the same
+  // slot that applied it.
+  public final static func Apply(target: ref<GameObject>, slot: Int32, on: Bool) -> Bool {
+    let evt: ref<ForceVisionApperanceEvent>;
+    let data: ref<FocusForcedHighlightData>;
+    let hud: ref<HighlightInstance>;
+    if !IsDefined(target) || slot < 1 || slot > 7 {
+      return false;
+    };
+    hud = new HighlightInstance();
+    hud.SetContext(HighlightContext.OUTLINE, false, false, true);
+    data = new FocusForcedHighlightData();
+    data.sourceID = target.GetEntityID();
+    data.sourceName = n"QuickHackHover";
+    data.highlightType = EFocusForcedHighlightType.INVALID;
+    data.outlineType = QuickHackHighlight.OutlineForSlot(slot);
+    data.priority = EPriority.Medium;
+    data.InitializeWithHudInstruction(hud);
+    data.inTransitionTime = 0.00;
+    data.outTransitionTime = 0.00;
+    evt = new ForceVisionApperanceEvent();
+    evt.forcedHighlight = data;
+    evt.apply = on;
+    evt.ignoreStackEvaluation = false;
+    target.QueueEvent(evt);
+    return true;
+  }
+
+  // Fill palette is not the outline palette. Maxwell, build 117, button n sent
+  // fill index n: Green->Yellow, Red->Gray, Light Blue->White, Orange->Green,
+  // Yellow->Light Blue, Blue->Orange, White->Red.
+  // Fill index -> color: 1 Yellow, 2 Gray, 3 White, 4 Green, 5 Light Blue,
+  // 6 Orange, 7 Red.
+  // Button -> fill index: Green 4, Red 7, Light Blue 5, Orange 6, Yellow 1,
+  // White 3. Blue: GetFillColorIndex (vanilla 53385-53419) returns 0 for NPC
+  // and the INVALID fallthrough, and 1-7 for every other EFocusForcedHighlightType.
+  // Nothing returns 8+. Index 0 is not a blue slot, and ApplyFill rejects fill < 1.
+  // Blue uses the closest fill, 5 (Light Blue).
+  public final static func FillIndexForButton(button: Int32) -> Int32 {
+    switch button {
+      case 1:
+        return 4;
+      case 2:
+        return 7;
+      case 3:
+        return 5;
+      case 4:
+        return 6;
+      case 5:
+        return 1;
+      case 6:
+        return 5;
+      case 7:
+        return 3;
+    };
+    return 0;
+  }
+
+  // highlightType whose GetFillColorIndex equals the fill index (not the button).
+  // The event path cannot write VisionAppearance.fill directly.
+  public final static func FillTypeForSlot(slot: Int32) -> EFocusForcedHighlightType {
+    switch slot {
+      case 1:
+        return EFocusForcedHighlightType.QUEST;
+      case 2:
+        return EFocusForcedHighlightType.NEUTRAL;
+      case 3:
+        return EFocusForcedHighlightType.DISTRACTION;
+      case 4:
+        return EFocusForcedHighlightType.CLUE;
+      case 5:
+        return EFocusForcedHighlightType.IMPORTANT_INTERACTION;
+      case 6:
+        return EFocusForcedHighlightType.WEAKSPOT;
+      case 7:
+        return EFocusForcedHighlightType.AOE;
+    };
+    return EFocusForcedHighlightType.INVALID;
+  }
+
+  // Ping's filled look in normal view is a forced-highlight event plus a
+  // reveal (ScriptedPuppet Ping removal undoes both). Direct
+  // ForceVisionAppearance only draws the border outside scanner mode.
+  // Cancel must pass the same fill and outline slots that applied it.
+  // sourceName is not the outline's QuickHackHover.
+  public final static func ApplyFillStack(target: ref<GameObject>, fill: Int32, outline: Int32, on: Bool) -> Bool {
+    let evt: ref<ForceVisionApperanceEvent>;
+    let data: ref<FocusForcedHighlightData>;
+    let hud: ref<HighlightInstance>;
+    if !IsDefined(target) || fill < 1 || fill > 7 {
+      return false;
+    };
+    hud = new HighlightInstance();
+    if outline >= 1 && outline <= 7 {
+      hud.SetContext(HighlightContext.FULL, false, true, true);
+    } else {
+      hud.SetContext(HighlightContext.FILL, false, true, true);
+    };
+    data = new FocusForcedHighlightData();
+    data.sourceID = target.GetEntityID();
+    data.sourceName = n"QuickHackFill";
+    data.highlightType = QuickHackHighlight.FillTypeForSlot(fill);
+    if outline >= 1 && outline <= 7 {
+      data.outlineType = QuickHackHighlight.OutlineForSlot(outline);
+    } else {
+      data.outlineType = EFocusOutlineType.INVALID;
+    };
+    data.priority = EPriority.High;
+    data.patternType = VisionModePatternType.Netrunner;
+    data.InitializeWithHudInstruction(hud);
+    data.isRevealed = true;
+    data.inTransitionTime = 0.00;
+    data.outTransitionTime = 0.00;
+    evt = new ForceVisionApperanceEvent();
+    evt.forcedHighlight = data;
+    evt.apply = on;
+    evt.ignoreStackEvaluation = false;
+    target.QueueEvent(evt);
+    return true;
+  }
+
+  // Fill event plus the reveal. Build 119: the HighlightInstance is instant
+  // (zero transitions) and the Lua side re-sends the stack entry when the
+  // outline code clears the shared native slot.
+  public final static func ApplyFill(target: ref<GameObject>, fill: Int32, outline: Int32, on: Bool) -> Bool {
+    if !QuickHackHighlight.ApplyFillStack(target, fill, outline, on) {
+      return false;
+    };
+    GameObject.SendForceRevealObjectEvent(target, on, n"QuickHackFill");
+    return true;
+  }
+}
+
 public class QuickHackAim extends IScriptable {
   public final static func LookAt(player: ref<GameObject>) -> ref<GameObject> {
     let looked: ref<GameObject>;
@@ -422,6 +684,16 @@ public class QuickHackCast extends IScriptable {
       return "nil";
     };
     return "locked=" + BoolToString(command.m_isLocked) + " reason=" + command.m_inactiveReason + " cd=" + FloatToString(command.m_cooldown) + " tweak=" + TDBID.ToStringDEBUG(command.m_cooldownTweak) + " action=" + BoolToString(IsDefined(command.m_action));
+  }
+
+  // Lua reads of some QuickhackData fields come back empty (see LockReason).
+  // "upload duration" of the executed command. Puppets, devices, and vehicles
+  // all store those on QuickhackData.
+  public final static func CommandTimes(command: ref<QuickhackData>) -> String {
+    if !IsDefined(command) {
+      return "";
+    };
+    return FloatToString(command.m_uploadTime) + " " + FloatToString(command.m_duration);
   }
 
   public final static func Execute(player: ref<GameObject>, command: ref<QuickhackData>) -> Bool {
