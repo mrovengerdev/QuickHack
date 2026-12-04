@@ -203,9 +203,20 @@ public class QuickHackHighlight extends IScriptable {
     return EFocusOutlineType.INVALID;
   }
 
+  // Gameplay tag on the Ping quickhack status effect. ScriptedPuppet's removal
+  // path queues ForceVisionApperanceEvent and reveal reason PingQuickhack.
+  public final static func IsPinged(target: ref<GameObject>) -> Bool {
+    if !IsDefined(target) {
+      return false;
+    };
+    return StatusEffectSystem.ObjectHasStatusEffectWithTag(target, n"Ping");
+  }
+
   // Direct path: talks to the vision system only. No ForceVisionApperanceEvent,
   // so none of the vision component's stack / HUD refresh / reveal handling
   // runs for the target. Outline-only (fill 0). slot = outline palette index.
+  // That single native slot is what a ping appearance also occupies, so a
+  // pinged target must not be passed here.
   public final static func ApplyDirect(target: ref<GameObject>, slot: Int32, on: Bool) -> Bool {
     let appearance: VisionAppearance;
     let vision: ref<VisionModeSystem>;

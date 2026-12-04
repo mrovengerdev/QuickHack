@@ -620,6 +620,24 @@ local function refreshHackable(now)
   hlHackable = usable
 end
 
+local lastOutlineModeTag = nil
+local function isPinged(entity)
+  local ok, pinged = pcall(function()
+    return QuickHackHighlight.IsPinged(entity)
+  end)
+  return ok and pinged == true
+end
+
+local function logOutlineMode(entity, pinged, mode)
+  local key = entityIdKey(entity) or ""
+  local tag = key .. "|" .. tostring(pinged) .. "|" .. mode
+  if tag == lastOutlineModeTag then
+    return
+  end
+  lastOutlineModeTag = tag
+  print(string.format("QuickHack: outline target pinged=%s mode=%s", tostring(pinged), mode))
+end
+
 local function setHighlight(entity, slot)
   if isDefined(hlEntity) and hlSlot ~= nil then
     local old = hlEntity
@@ -638,7 +656,15 @@ local function setHighlight(entity, slot)
   hlKey = nil
   hlSlot = nil
   if entity ~= nil and slot ~= nil then
+    -- Direct ForceVisionAppearance replaces the one native appearance slot and
+    -- CancelForceVisionAppearance does not put the ping stack entry back.
+    -- A pinged target is left untouched so its outline and fill stay.
+    if isPinged(entity) then
+      logOutlineMode(entity, true, "skip")
+      return
+    end
     local direct = hoverCfg() ~= nil and hoverCfg().method ~= 1
+    logOutlineMode(entity, false, direct and "direct" or "event")
     local ok, applied = pcall(function()
       if direct then
         return QuickHackHighlight.ApplyDirect(entity, slot, true)
