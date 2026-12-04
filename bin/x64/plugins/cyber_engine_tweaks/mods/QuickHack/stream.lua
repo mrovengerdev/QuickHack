@@ -1,4 +1,5 @@
 local Stream = {}
+local Dbg = require("qhdebug")
 
 local LINES = 16
 local LINE_H = 20
@@ -15,7 +16,7 @@ local BAR_SCALE = 1.0
 local MIN_SCALE = 0.70
 local MAX_SCALE = 1.50
 local CFG = "bin/x64/plugins/cyber_engine_tweaks/mods/QuickHack/stream.cfg"
-local CFG_VER = 13
+local CFG_VER = 14
 local FONT = "base\\gameplay\\gui\\fonts\\industry\\industry.inkfontfamily"
 
 local color = { r = 1.5, g = 0.0, b = 0.0 }
@@ -37,6 +38,7 @@ local hover = {
   slotCar = 4,
   fillOn = true,      -- Highlighting: fill on quickhack execute
   fillColor = 6,      -- Highlight color slot, independent of the outline
+  debug = false,      -- "Enable Debug Logs" (v14; off by default)
 }
 local STICKY_MAX = 30.0
 
@@ -82,7 +84,7 @@ local function rowToken(index)
 end
 
 local function hoverToken()
-  return string.format(" sticky=%.1f sticon=%d hlmethod=%d hl=%d hlscheme=%d hlblue=%d hlred=%d hlhuman=%d hlobject=%d hlcar=%d hfill=%d hfcol=%d", hover.stickyDeg, hover.stickyOn and 1 or 0, hover.method, hover.on and 1 or 0, hover.scheme, hover.slotBlue, hover.slotRed, hover.slotHuman, hover.slotObject, hover.slotCar, hover.fillOn and 1 or 0, hover.fillColor)
+  return string.format(" sticky=%.1f sticon=%d hlmethod=%d hl=%d hlscheme=%d hlblue=%d hlred=%d hlhuman=%d hlobject=%d hlcar=%d hfill=%d hfcol=%d dbg=%d", hover.stickyDeg, hover.stickyOn and 1 or 0, hover.method, hover.on and 1 or 0, hover.scheme, hover.slotBlue, hover.slotRed, hover.slotHuman, hover.slotObject, hover.slotCar, hover.fillOn and 1 or 0, hover.fillColor, hover.debug and 1 or 0)
 end
 
 local function saveCfg()
@@ -142,12 +144,17 @@ local function loadCfg()
   hover.stickyDeg = clamp(num("sticky") or hover.stickyDeg, 0, STICKY_MAX)
   hover.stickyOn = num("sticon") == 1
   hover.method = (num("hlmethod") == 1) and 1 or 0
+  -- v14: debug logs, off by default. Older configs have no dbg key.
+  hover.debug = tonumber(ver) >= 14 and num("dbg") == 1
+  Dbg.on = hover.debug
   if tonumber(ver) < 10 then
     -- v10: sticky targeting is opt-in and off by default; its range resets to 2.5 once.
     hover.stickyOn = false
     hover.stickyDeg = 2.5
   end
-  print(string.format("QuickHack: sticky enabled=%s range=%.1f", tostring(hover.stickyOn), hover.stickyDeg))
+  if Dbg.on then
+    print(string.format("QuickHack: sticky enabled=%s range=%.1f", tostring(hover.stickyOn), hover.stickyDeg))
+  end
   if string.match(text or "", "%shl=0") then
     hover.on = false
   end
@@ -306,7 +313,7 @@ local function titleOf(command)
       return s
     end
   end
-  if not titlePrinted then
+  if Dbg.on and not titlePrinted then
     titlePrinted = true
     print("QuickHack: stream title missing")
   end
@@ -957,6 +964,14 @@ function Stream.drawSettings()
       SCROLL_PX_PER_SEC = clamp(nscroll, MIN_SCROLL, MAX_SCROLL)
       changed = true
     end
+    end
+
+    ImGui.Spacing()
+    local dbgNext = ImGui.Checkbox("Enable Debug Logs", hover.debug)
+    if type(dbgNext) == "boolean" and dbgNext ~= hover.debug then
+      hover.debug = dbgNext
+      Dbg.on = dbgNext
+      changed = true
     end
 
     if changed then

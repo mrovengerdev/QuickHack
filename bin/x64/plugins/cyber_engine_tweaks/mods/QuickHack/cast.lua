@@ -1,4 +1,5 @@
 local Target = require("target")
+local Dbg = require("qhdebug")
 
 local overlay = false
 local lastCast = {}
@@ -57,6 +58,9 @@ local function ramDenied(command)
 end
 
 local function bail(slotIndex, reason)
+  if not Dbg.on then
+    return
+  end
   local key = tostring(slotIndex) .. ":" .. reason
   if bailPrinted[key] then
     return

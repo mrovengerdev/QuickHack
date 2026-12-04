@@ -1,4 +1,5 @@
 local Target = {}
+local Dbg = require("qhdebug")
 
 local commands = {}
 local targetId = nil
@@ -86,25 +87,71 @@ local function sameEntity(a, b)
   return left ~= nil and left == right
 end
 
+-- Build 120: tick-scoped player handle. Set in Target.tick; falls back to a live
+-- Game.GetPlayer() outside it. isPlayer compares entity ids against one cached key.
+local tickPlayer = nil
+local tickPlayerKey = nil
+
+local function getPlayer()
+  if tickPlayer ~= nil then
+    return tickPlayer
+  end
+  return Game.GetPlayer()
+end
+
+local function isPlayer(entity, key)
+  local player = getPlayer()
+  if entity == player then
+    return true
+  end
+  if tickPlayer ~= nil then
+    if tickPlayerKey == nil then
+      tickPlayerKey = entityIdKey(tickPlayer) or false
+    end
+    if tickPlayerKey == false then
+      return false
+    end
+    if key == nil then
+      key = entityIdKey(entity)
+    end
+    return key == tickPlayerKey
+  end
+  return sameEntity(entity, player)
+end
+
+local castMod = nil
+
 local function overlayOpen()
-  local ok, Cast = pcall(require, "cast")
-  if not ok or Cast == nil or Cast.isOverlay == nil then
+  if castMod == nil then
+    local ok, mod = pcall(require, "cast")
+    if not ok or type(mod) ~= "table" then
+      return false
+    end
+    castMod = mod
+  end
+  if castMod.isOverlay == nil then
     return false
   end
-  return Cast.isOverlay() == true
+  return castMod.isOverlay() == true
 end
+
+local uiDefs = nil
 
 local function menuOpen()
   local ok, value = pcall(function()
-    return Game.GetBlackboardSystem():Get(Game.GetAllBlackboardDefs().UI_System):GetBool(Game.GetAllBlackboardDefs().UI_System.IsInMenu)
+    if uiDefs == nil then
+      uiDefs = Game.GetAllBlackboardDefs().UI_System
+    end
+    return Game.GetBlackboardSystem():Get(uiDefs):GetBool(uiDefs.IsInMenu)
   end)
   if not ok then
+    uiDefs = nil
     return false
   end
   return value == true
 end
 
-local function hasCyberdeck(player)
+local function readCyberdeck(player)
   local stats = Game.GetStatsSystem()
   local ok, value = pcall(function()
     return stats:GetStatValue(player:GetEntityID(), gamedataStatType.HasCyberdeck)
@@ -120,8 +167,12 @@ local function hasCyberdeck(player)
   return true
 end
 
+local function hasCyberdeck(player)
+  return readCyberdeck(player)
+end
+
 local function hidden()
-  local player = Game.GetPlayer()
+  local player = getPlayer()
   if not isDefined(player) then
     return true
   end
@@ -244,29 +295,57 @@ local function ownerOf(entity)
   return nil
 end
 
+-- Kind is stable once the probes succeed. A failed probe is not stored, so a
+-- not-ready entity is classified again next frame instead of stuck as "other".
+local kindVal = {}
+local kindCount = 0
+
+local function rememberKind(key, kind)
+  if key == nil then
+    return kind
+  end
+  if kindCount >= 64 then
+    kindVal = {}
+    kindCount = 0
+  end
+  kindVal[key] = kind
+  kindCount = kindCount + 1
+  return kind
+end
+
 local function kindOf(entity)
-  if not isDefined(entity) or sameEntity(entity, Game.GetPlayer()) then
+  if not isDefined(entity) then
     return nil
+  end
+  local key = entityIdKey(entity)
+  if isPlayer(entity, key) then
+    return nil
+  end
+  if key ~= nil and kindVal[key] ~= nil then
+    return kindVal[key]
   end
   local okDev, isDev = pcall(function()
     return entity:IsDevice()
   end)
   if okDev and isDev == true then
-    return "device"
+    return rememberKind(key, "device")
   end
   local okVeh, isVeh = pcall(function()
     return entity:IsVehicle()
   end)
   if okVeh and isVeh == true then
-    return "vehicle"
+    return rememberKind(key, "vehicle")
   end
   local okPup, isPup = pcall(function()
     return entity:IsPuppet()
   end)
   if okPup and isPup == true then
-    return "puppet"
+    return rememberKind(key, "puppet")
   end
-  return "other"
+  if not okDev or not okVeh or not okPup then
+    return "other"
+  end
+  return rememberKind(key, "other")
 end
 
 local function resolveHackable(entity)
@@ -352,42 +431,34 @@ local function fillNow(entity)
 end
 
 local function accept(entity)
-  local player = Game.GetPlayer()
-  if not isDefined(entity) or sameEntity(entity, player) then
-    return false
-  end
   local ok, can = pcall(function()
     return entity:CanRevealRemoteActionsWheel()
   end)
   if ok and can == true then
     return true
   end
-  local okDev, isDev = pcall(function()
-    return entity:IsDevice()
-  end)
-  if okDev and isDev == true then
-    return true
-  end
-  local okVeh, isVeh = pcall(function()
-    return entity:IsVehicle()
-  end)
-  return okVeh and isVeh == true
+  local kind = kindOf(entity)
+  return kind == "device" or kind == "vehicle"
 end
 
 local HOVER_DEG = 2.0
 
--- lookAtObject returns the game's look-at and a path tag (look-visible, then
--- look-any, then look-wrap). strict skips the looser queries; callers pass false.
--- The build 114 rule lives in hoveredNow, not here.
-local function lookAtObject(strict)
-  local player = Game.GetPlayer()
-  if not isDefined(player) then
+-- Not cached. A component's owner can show up a frame later; holding the last
+-- resolve would keep the wrong target.
+local function fromLook(entity)
+  if not isDefined(entity) then
     return nil
   end
-  local function fromLook(entity)
-    if isDefined(entity) then
-      return resolveHackable(entity)
-    end
+  return resolveHackable(entity)
+end
+
+-- lookAtObject returns the game's look-at and a path tag (look-visible, then
+-- look-any, then look-wrap). strict skips the looser queries.
+-- The build 114 rule lives in hoveredNow, not here. look-wrap only runs when a
+-- Lua query failed: it repeats the same two GetLookAtObject calls.
+local function lookAtObject(strict)
+  local player = getPlayer()
+  if not isDefined(player) then
     return nil
   end
   local okSys, targeting = pcall(function()
@@ -410,6 +481,9 @@ local function lookAtObject(strict)
     found = fromLook(okAny and any or nil)
     if found ~= nil then
       return found, "look-any"
+    end
+    if okVis and okAny then
+      return nil, "look-wrap"
     end
   end
   if strict then
@@ -441,26 +515,37 @@ local function closestObject()
   return resolveHackable(entity), angle
 end
 
+-- Build 120: Stream.hover() returns one constant table; resolve it once.
+local cfgRef = nil
+
 local function hoverCfg()
+  if cfgRef ~= nil then
+    return cfgRef
+  end
   local ok, Stream = pcall(require, "stream")
   if not ok or type(Stream) ~= "table" or type(Stream.hover) ~= "function" then
     return nil
   end
-  return Stream.hover()
+  cfgRef = Stream.hover()
+  return cfgRef
+end
+
+local function liftOf(entity)
+  local kind = kindOf(entity)
+  if kind == "puppet" then
+    return 1.0
+  elseif kind == "vehicle" then
+    return 0.7
+  end
+  return 0.5
 end
 
 local function bodyAngle(entity)
   if not isDefined(entity) then
     return 999
   end
-  local lift = 0.5
-  local kind = kindOf(entity)
-  if kind == "puppet" then
-    lift = 1.0
-  elseif kind == "vehicle" then
-    lift = 0.7
-  end
-  local player = Game.GetPlayer()
+  local lift = liftOf(entity)
+  local player = getPlayer()
   local ok, angle = pcall(function()
     return QuickHackSticky.AngleTo(player, entity, lift)
   end)
@@ -470,33 +555,36 @@ local function bodyAngle(entity)
   return 999
 end
 
+-- A loose hit on an entity whose outline is still up (hlEntity) is a miss.
+local function dropLoose(entity, path, outlineOn)
+  local fading = isDefined(hlEntity) and sameEntity(entity, hlEntity)
+  if not outlineOn and not fading then
+    return false
+  end
+  if fading and Dbg.on then
+    local key = entityIdKey(entity) or ""
+    local tag = tostring(path) .. "|" .. key
+    if tag ~= lastGuardTag then
+      lastGuardTag = tag
+      print(string.format("QuickHack: guard dropped %s on outlined target body=%.1f", tostring(path), bodyAngle(entity)))
+    end
+  end
+  return true
+end
+
 -- Outlining off: build 103/112 loose path (look-visible, look-any, look-wrap,
 -- then the 2-degree near fallback), except a loose hit on an entity whose
 -- outline is still up (hlEntity) is a miss. Outlining on: only look-visible
 -- acquires, every entity, every frame. The rule follows the setting, not
 -- whether an outline is currently applied, so a stationary crosshair cannot
--- flicker the target on and off.
+-- flicker the target on and off. Build 120: with Outlining on the loose
+-- queries are skipped (every loose hit was dropped anyway).
 local function hoveredNow()
   local cfg = hoverCfg()
   local outlineOn = cfg ~= nil and cfg.on == true
-  local function dropLoose(entity, path)
-    local fading = isDefined(hlEntity) and sameEntity(entity, hlEntity)
-    if not outlineOn and not fading then
-      return false
-    end
-    if fading then
-      local key = entityIdKey(entity) or ""
-      local tag = tostring(path) .. "|" .. key
-      if tag ~= lastGuardTag then
-        lastGuardTag = tag
-        print(string.format("QuickHack: guard dropped %s on outlined target body=%.1f", tostring(path), bodyAngle(entity)))
-      end
-    end
-    return true
-  end
-  local looked, path = lookAtObject(false)
+  local looked, path = lookAtObject(outlineOn)
   if isDefined(looked) then
-    if path == "look-visible" or not dropLoose(looked, path or "look") then
+    if path == "look-visible" or not dropLoose(looked, path or "look", outlineOn) then
       return looked, path or "look"
     end
   end
@@ -505,7 +593,7 @@ local function hoveredNow()
   end
   local cross, angle = closestObject()
   if isDefined(cross) and type(angle) == "number" and angle <= HOVER_DEG then
-    if dropLoose(cross, "near") then
+    if dropLoose(cross, "near", outlineOn) then
       return nil, nil
     end
     return cross, "near"
@@ -518,6 +606,8 @@ end
 -- after the cursor leaves it, while it is inside a cone of stickyDeg degrees
 -- around the camera's forward ray (angle camera->target vs crosshair), still in
 -- quickhack range, alive, and not hidden for more than a short grace period.
+-- Dead, range, and lift are read every frame so a kill or a range exit drops
+-- on that frame.
 local function stickyKeep(now)
   local cfg = hoverCfg()
   if cfg == nil or cfg.stickyOn ~= true or type(cfg.stickyDeg) ~= "number" or cfg.stickyDeg <= 0 then
@@ -533,7 +623,7 @@ local function stickyKeep(now)
   if okDead and dead == true then
     return false
   end
-  local player = Game.GetPlayer()
+  local player = getPlayer()
   local okDist, dist = pcall(function()
     return QuickHackSticky.DistanceTo(player, entity)
   end)
@@ -543,20 +633,13 @@ local function stickyKeep(now)
   if okDist and okMax and type(dist) == "number" and type(maxRange) == "number" and dist > maxRange then
     return false
   end
-  local lift = 0.5
-  local kind = kindOf(entity)
-  if kind == "puppet" then
-    lift = 1.0
-  elseif kind == "vehicle" then
-    lift = 0.7
-  end
+  local lift = liftOf(entity)
   local okAng, angle = pcall(function()
     return QuickHackSticky.AngleTo(player, entity, lift)
   end)
   if not okAng or type(angle) ~= "number" then
     return false
   end
-  local centerAngle = angle
   if anchor ~= nil then
     local okAnc, anchorAngle = pcall(function()
       return QuickHackSticky.AngleToAnchor(player, entity, anchor.x, anchor.y, anchor.z)
@@ -565,9 +648,9 @@ local function stickyKeep(now)
       angle = anchorAngle
     end
   end
-  if now >= nextAngleLog then
+  if Dbg.on and now >= nextAngleLog then
     nextAngleLog = now + 0.5
-    print(string.format("QuickHack: sticky angle=%.2f limit=%.2f (center=%.2f)", angle, cfg.stickyDeg, centerAngle))
+    print(string.format("QuickHack: sticky angle=%.2f limit=%.2f", angle, cfg.stickyDeg))
   end
   if angle > cfg.stickyDeg then
     return false
@@ -625,9 +708,17 @@ local function refreshHackable(now)
 end
 
 local function setHighlight(entity, slot)
-  if isDefined(hlEntity) and hlSlot ~= nil then
-    local old = hlEntity
-    local oldSlot = hlSlot
+  local cfg = hoverCfg()
+  local direct = cfg ~= nil and cfg.method ~= 1
+  -- Build 120: same entity, direct path, slot change only (the hackable flip):
+  -- apply the new slot over the old one. A cancel first would clear the shared
+  -- native slot and fade the outline out and back in. The apply below still
+  -- records the touch, so the 119 fill refill logic sees the change.
+  local swap = entity ~= nil and slot ~= nil and direct and hlDirect and hlSlot ~= nil
+    and hlKey ~= nil and hlKey == hoveredKey and entity == hoveredEntity and isDefined(hlEntity)
+  local old = hlEntity
+  local oldSlot = hlSlot
+  if not swap and isDefined(hlEntity) and hlSlot ~= nil then
     local wasDirect = hlDirect
     pcall(function()
       if wasDirect then
@@ -636,7 +727,9 @@ local function setHighlight(entity, slot)
         QuickHackHighlight.Apply(old, oldSlot, false)
       end
     end)
-    print(string.format("QuickHack: outline cancel %s", wasDirect and "direct" or "event"))
+    if Dbg.on then
+      print(string.format("QuickHack: outline cancel %s", wasDirect and "direct" or "event"))
+    end
     if hlKey ~= nil then
       hlTouchSeq = hlTouchSeq + 1
       hlTouch[hlKey] = hlTouchSeq
@@ -646,7 +739,6 @@ local function setHighlight(entity, slot)
   hlKey = nil
   hlSlot = nil
   if entity ~= nil and slot ~= nil then
-    local direct = hoverCfg() ~= nil and hoverCfg().method ~= 1
     local ok, applied = pcall(function()
       if direct then
         return QuickHackHighlight.ApplyDirect(entity, slot, true)
@@ -658,11 +750,20 @@ local function setHighlight(entity, slot)
       hlKey = entityIdKey(entity)
       hlSlot = slot
       hlDirect = direct
-      hlTouchSeq = hlTouchSeq + 1
-      hlTouch[hlKey] = hlTouchSeq
-    elseif not hlErrorPrinted then
-      hlErrorPrinted = true
-      print("QuickHack: outline failed: " .. tostring(applied))
+      if hlKey ~= nil then
+        hlTouchSeq = hlTouchSeq + 1
+        hlTouch[hlKey] = hlTouchSeq
+      end
+    else
+      if swap then
+        pcall(function()
+          QuickHackHighlight.ApplyDirect(old, oldSlot, false)
+        end)
+      end
+      if not hlErrorPrinted then
+        hlErrorPrinted = true
+        print("QuickHack: outline failed: " .. tostring(applied))
+      end
     end
   end
 end
@@ -679,7 +780,7 @@ local function updateHighlight(now, active)
   end
   refreshHackable(now)
   local slot = highlightSlot(hoveredEntity, cfg)
-  if hlEntity ~= nil and hlKey == entityIdKey(hoveredEntity) and hlSlot == slot then
+  if hlEntity ~= nil and hlKey == hoveredKey and hlSlot == slot then
     return
   end
   setHighlight(hoveredEntity, slot)
@@ -706,18 +807,33 @@ local function updateAnchor(entity, force)
     return
   end
   nextAnchorAt = nowT + 0.1
-  local player = Game.GetPlayer()
+  -- Build 120: the anchor is only read by sticky targeting; no camera queries
+  -- with sticky off. The table is reused.
+  local cfg = hoverCfg()
+  if cfg == nil or cfg.stickyOn ~= true then
+    anchor = nil
+    return
+  end
+  local player = getPlayer()
   local ok, x, y, z = pcall(function()
     return QuickHackSticky.AnchorOffset(player, entity, 0), QuickHackSticky.AnchorOffset(player, entity, 1), QuickHackSticky.AnchorOffset(player, entity, 2)
   end)
   if ok and type(x) == "number" and type(y) == "number" and type(z) == "number" then
-    anchor = { x = x, y = y, z = z }
+    if anchor == nil then
+      anchor = { x = x, y = y, z = z }
+    else
+      anchor.x, anchor.y, anchor.z = x, y, z
+    end
   else
     anchor = nil
   end
 end
 
+-- Debug logs only (Settings: Enable Debug Logs).
 local function noteTarget(entity, path)
+  if not Dbg.on then
+    return
+  end
   local key = nil
   if isDefined(entity) then
     key = entityIdKey(entity) or ""
@@ -748,7 +864,12 @@ local function noteTarget(entity, path)
 end
 
 local function acquire(entity, source)
-  if not isDefined(entity) or sameEntity(entity, Game.GetPlayer()) or not accept(entity) then
+  local key = nil
+  local defined = isDefined(entity)
+  if defined then
+    key = entityIdKey(entity)
+  end
+  if not defined or isPlayer(entity, key) or not accept(entity) then
     -- Not hovering a hackable target: keep the previous one while it is in
     -- sticky range, otherwise drop it.
     if hoveredKey ~= nil and stickyKeep(os.clock()) then
@@ -763,7 +884,6 @@ local function acquire(entity, source)
     return false
   end
   outOfSightAt = nil
-  local key = entityIdKey(entity)
   if key == hoveredKey and isDefined(hoveredEntity) and #commands > 0 then
     if source == "look-visible" then
       updateAnchor(entity)
@@ -785,34 +905,12 @@ local function acquire(entity, source)
   return false
 end
 
+-- Build 120: the nameplate hook re-ran the whole acquire path on every
+-- nameplate event; Target.tick already acquires every frame, so both are no-ops.
 function Target.onHoverId(value)
-  acquire(hoveredNow())
 end
 
 function Target.install()
-  local hooked = false
-  local okObserve, errObserve = pcall(function()
-    Observe("HUDManager", "OnNemaplateChangedRequest", function(self, evt)
-      Target.onHoverId(evt)
-    end)
-    hooked = true
-  end)
-  local okListen = pcall(function()
-    local defs = Game.GetAllBlackboardDefs().UI_NameplateData
-    local board = Game.GetBlackboardSystem():Get(defs)
-    board:RegisterListenerVariant(defs.EntityID, function(value)
-      Target.onHoverId(value)
-    end)
-    hooked = true
-  end)
-  if not hooked and not hookPrinted then
-    hookPrinted = true
-    local err = okObserve and "RegisterListenerVariant failed" or tostring(errObserve)
-    if not okListen and not okObserve then
-      err = tostring(errObserve)
-    end
-    print("QuickHack: nameplate hook failed: " .. err)
-  end
 end
 
 -- Fill (Highlighting) is a separate appearance from the outline. It must not
@@ -918,10 +1016,14 @@ local function clearFill(key, reason)
   end
   if restore then
     pendingRestore[#pendingRestore + 1] = { key = key, at = tickCount + 2 }
-    print("QuickHack: highlight clear restore=outline reason=" .. reason)
+    if Dbg.on then
+      print("QuickHack: highlight clear restore=outline reason=" .. reason)
+    end
     return
   end
-  print("QuickHack: highlight clear restore=none reason=" .. reason)
+  if Dbg.on then
+    print("QuickHack: highlight clear restore=none reason=" .. reason)
+  end
 end
 
 local function processRestores()
@@ -960,7 +1062,9 @@ local function refill(entry, outline, reason)
   end)
   entry.outline = outline
   entry.seen = hlTouch[entry.key] or 0
-  print(string.format("QuickHack: highlight reassert reason=%s outline=%d", reason, outline))
+  if Dbg.on then
+    print(string.format("QuickHack: highlight reassert reason=%s outline=%d", reason, outline))
+  end
 end
 
 local function maintainFill(now, forceClear)
@@ -968,6 +1072,9 @@ local function maintainFill(now, forceClear)
     for key in pairs(fills) do
       clearFill(key, "menu")
     end
+    return
+  end
+  if next(fills) == nil and #pendingRestore == 0 then
     return
   end
   processRestores()
@@ -1035,21 +1142,27 @@ function Target.onHackExecuted(command)
     untilAt = fillClock + total,
     seen = hlTouch[key] or 0,
   }
-  if color == 6 and not blueFillLogged then
+  if Dbg.on and color == 6 and not blueFillLogged then
     blueFillLogged = true
     print("QuickHack: highlight blue has no fill slot; closest fill=5 Light Blue")
   end
-  local name = "?"
-  pcall(function()
-    local title = QuickHackIcons.TitleOf(command)
-    if type(title) == "string" and title ~= "" then
-      name = title
-    end
-  end)
-  print(string.format("QuickHack: highlight apply %s hack=%s color=%d fill=%d outline=%d upload=%.2f effect=%.2f total=%.2f path=ping-reveal case=%s%s", kindOf(entity) or "other", name, color, fill, outline, uploadS, effectS, total, caseName, old ~= nil and " restart=1" or ""))
+  if Dbg.on then
+    local name = "?"
+    pcall(function()
+      local title = QuickHackIcons.TitleOf(command)
+      if type(title) == "string" and title ~= "" then
+        name = title
+      end
+    end)
+    print(string.format("QuickHack: highlight apply %s hack=%s color=%d fill=%d outline=%d upload=%.2f effect=%.2f total=%.2f path=ping-reveal case=%s%s", kindOf(entity) or "other", name, color, fill, outline, uploadS, effectS, total, caseName, old ~= nil and " restart=1" or ""))
+  end
 end
 
-function Target.tick(dt)
+local function acquireNow()
+  return acquire(hoveredNow())
+end
+
+local function tickInner(dt)
   local now = os.clock()
   local step = dt
   if type(step) ~= "number" or step ~= step or step < 0 then
@@ -1065,9 +1178,7 @@ function Target.tick(dt)
     return
   end
 
-  local ok, armed = pcall(function()
-    return acquire(hoveredNow())
-  end)
+  local ok, armed = pcall(acquireNow)
   if not ok then
     local msg = tostring(armed)
     if not seenFillErrors[msg] then
@@ -1084,6 +1195,26 @@ function Target.tick(dt)
   end
   if now >= nextFillAt then
     fillNow(hoveredEntity)
+  end
+end
+
+-- xpcall keeps the original traceback; tickRun reads dt from an upvalue so no
+-- closure is allocated per frame.
+local traceback = (debug ~= nil and debug.traceback) or tostring
+local tickDt = 0
+local function tickRun()
+  tickInner(tickDt)
+end
+
+function Target.tick(dt)
+  tickPlayer = Game.GetPlayer()
+  tickPlayerKey = nil
+  tickDt = dt
+  local ok, err = xpcall(tickRun, traceback)
+  tickPlayer = nil
+  tickPlayerKey = nil
+  if not ok then
+    error(err, 0)
   end
 end
 

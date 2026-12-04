@@ -1,4 +1,5 @@
 local Target = require("target")
+local Dbg = require("qhdebug")
 
 local Hud = {}
 
@@ -30,6 +31,9 @@ local overflow = nil
 local twoRows = false
 local arranging = false
 local layoutKey = nil
+local canvasVis = nil
+local allHidden = false
+local hiddenArranging = nil
 local heldRow = nil
 local built = false
 local lastGen = -1
@@ -97,6 +101,12 @@ local function applyBinding(slot)
   if slot == nil or slot.number == nil then
     return
   end
+  -- Build 120: the bind label is re-read twice a second, not every frame.
+  local bindNow = os.clock()
+  if slot.bindLabel ~= nil and bindNow < (slot.bindAt or 0) then
+    return
+  end
+  slot.bindAt = bindNow + 0.5
   local ok, err = pcall(function()
     local label = bindingLabel(slot.index)
     if label == slot.bindLabel then
@@ -472,24 +482,40 @@ local function relayoutRows()
   layoutOverflow()
 end
 
+local castMod = nil
+local lmTwo, lmArr, lmAx, lmAy, lmBx, lmBy = nil, nil, nil, nil, nil, nil
+
 local function updateLayoutMode(count)
   local overlayOpen = false
-  pcall(function()
-    overlayOpen = require("cast").isOverlay() == true
-  end)
+  if castMod == nil then
+    local okCast, mod = pcall(require, "cast")
+    if okCast and type(mod) == "table" then
+      castMod = mod
+    end
+  end
+  if castMod ~= nil then
+    overlayOpen = castMod.isOverlay() == true
+  end
   twoRows = count > ROW_SIZE
   arranging = overlayOpen
   local mod = streamMod()
-  local key = tostring(twoRows) .. tostring(arranging)
+  local a, b
   if mod ~= nil and type(mod.rowPos) == "function" then
-    local a = mod.rowPos(1)
-    local b = mod.rowPos(2)
-    if a ~= nil then
-      key = key .. string.format("|%.1f,%.1f", a.x, a.y)
-    end
-    if b ~= nil then
-      key = key .. string.format("|%.1f,%.1f", b.x, b.y)
-    end
+    a = mod.rowPos(1)
+    b = mod.rowPos(2)
+  end
+  -- Build 120: compare the inputs; only build the key string when one changed.
+  local ax, ay, bx, by = a and a.x, a and a.y, b and b.x, b and b.y
+  if layoutKey ~= nil and lmTwo == twoRows and lmArr == arranging and lmAx == ax and lmAy == ay and lmBx == bx and lmBy == by then
+    return
+  end
+  lmTwo, lmArr, lmAx, lmAy, lmBx, lmBy = twoRows, arranging, ax, ay, bx, by
+  local key = tostring(twoRows) .. tostring(arranging)
+  if a ~= nil then
+    key = key .. string.format("|%.1f,%.1f", a.x, a.y)
+  end
+  if b ~= nil then
+    key = key .. string.format("|%.1f,%.1f", b.x, b.y)
   end
   if key ~= layoutKey then
     layoutKey = key
@@ -573,7 +599,7 @@ local function lockState(command)
     return QuickHackCast.LockReason(command)
   end)
   if okReds and type(redsReason) == "string" then
-    pcall(function()
+    if Dbg.on then pcall(function()
       local title = tostring(optionText(command))
       local key = title .. "|reds|" .. redsReason
       if not seenStatus[key] then
@@ -582,7 +608,7 @@ local function lockState(command)
         pcall(function() dbg = tostring(QuickHackCast.DebugStatus(command)) end)
         print("QuickHack: status " .. title .. " block=" .. (redsReason ~= "" and redsReason or "none") .. " " .. dbg)
       end
-    end)
+    end) end
     if redsReason ~= "" then
       return true, redsReason
     end
@@ -593,7 +619,7 @@ local function lockState(command)
   end)
   isLocked = okLock and isLocked
   local onCooldown = cooldownActive(command)
-  pcall(function()
+  if Dbg.on then pcall(function()
     local title = tostring(optionText(command))
     local key = title .. "|" .. tostring(isLocked) .. "|" .. tostring(onCooldown)
     if not seenStatus[key] then
@@ -604,7 +630,7 @@ local function lockState(command)
       pcall(function() tweak = TDBID.ToStringDEBUG(command.m_cooldownTweak) end)
       print("QuickHack: status " .. title .. " locked=" .. tostring(isLocked) .. " reason=" .. tostring(command.m_inactiveReason) .. " cooldown=" .. tostring(onCooldown) .. " cd=" .. cd .. " tweak=" .. tostring(tweak))
     end
-  end)
+  end) end
   if isLocked then
     local reason = nil
     pcall(function() reason = tostring(command.m_inactiveReason) end)
@@ -621,21 +647,45 @@ local function gameLocked(command)
   return locked
 end
 
+-- Ink calls below are skipped while cost, affordability/lock, and the icon
+-- widget are unchanged. Those inputs are read every frame, so a RAM or lock
+-- change tints the same frame. Show/hide/ghost and a running feedback effect
+-- force a full repaint. paintOk is set only after the ink calls succeed.
 local function paintRam(slot, command)
   if slot.ramText == nil then
     return
   end
   local cost = readCost(command)
+  local unaffordable = false
+  if cost ~= nil then
+    local _, un = ramState(cost)
+    unaffordable = un
+    if gameLocked(command) then
+      unaffordable = true
+    end
+  end
+  local sigCost = cost or false
+  if slot.paintOk and slot.fx == nil and slot.pCost == sigCost and slot.pUn == unaffordable and slot.pIcon == slot.icon and slot.pIconKey == slot.iconKey then
+    return
+  end
+  local function markPainted()
+    if slot.fx ~= nil then
+      slot.paintOk = nil
+      return
+    end
+    slot.paintOk = true
+    slot.pCost = sigCost
+    slot.pUn = unaffordable
+    slot.pIcon = slot.icon
+    slot.pIconKey = slot.iconKey
+  end
   if cost == nil then
     slot.ramText:SetText("")
     slot.ramText:SetVisible(false)
+    markPainted()
     return
   end
   slot.ramText:SetText(tostring(cost))
-  local available, unaffordable = ramState(cost)
-  if gameLocked(command) then
-    unaffordable = true
-  end
   gameTint(slot.ramText, unaffordable)
   gameTint(slot.number, unaffordable)
   gameTint(slot.title, unaffordable)
@@ -662,9 +712,11 @@ local function paintRam(slot, command)
     edge:SetOpacity(0.75)
     edge:SetVisible(true)
   end)
+  markPainted()
 end
 
 local function hideSlot(slot)
+  slot.paintOk = nil
   if slot.fill ~= nil then
     slot.fill:SetVisible(false)
   end
@@ -704,6 +756,7 @@ local function hideSlot(slot)
 end
 
 local function ghostSlot(slot)
+  slot.paintOk = nil
   if slot.fill ~= nil then
     gameTint(slot.fill, false)
     slot.fill:SetOpacity(FILL_OPACITY)
@@ -741,6 +794,7 @@ local function updateGhosts(list)
 end
 
 local function showSlot(slot, command)
+  slot.paintOk = nil
   slot.ghost = false
   local opacity = 1.0
   slot.number:SetOpacity(1.0)
@@ -807,6 +861,7 @@ local function build()
     canvas:SetMargin(inkMargin.new({ left = 0.0, top = 0.0, right = 0.0, bottom = 128.0 }))
     canvas:SetSize(Vector2.new({ X = sc(BAR_W), Y = sc(BAR_H) }))
     canvas:SetVisible(false)
+    canvasVis = false
     local host = window
     if inkHost ~= nil then
       host = inkHost
@@ -816,7 +871,7 @@ local function build()
     parent = host
   end
 
-  if not hosted and not windowPrinted then
+  if Dbg.on and not hosted and not windowPrinted then
     windowPrinted = true
     print("QuickHack: bar on virtual window")
   end
@@ -897,6 +952,14 @@ local function build()
   return true
 end
 
+local function setCanvasVisible(v)
+  if canvasVis == v then
+    return
+  end
+  canvasVis = v
+  canvas:SetVisible(v)
+end
+
 local function bindHud()
   pcall(function()
     local layer = Game.GetInkSystem():GetLayer(CName.new("inkHUDLayer"))
@@ -956,6 +1019,8 @@ local function teardown()
   lastGen = -1
   hosted = false
   layoutKey = nil
+  canvasVis = nil
+  allHidden = false
 end
 
 function Hud.invalidate()
@@ -963,7 +1028,12 @@ function Hud.invalidate()
 end
 
 function Hud.ensure()
-  bindHud()
+  -- The ink controller is only needed to build, or to host after an unhosted
+  -- build. Canvas liveness is checked every frame so a dead widget is torn
+  -- down before refresh uses it.
+  if not built or not hosted then
+    bindHud()
+  end
   if built and canvas ~= nil then
     local alive = pcall(function()
       canvas:GetName()
@@ -999,19 +1069,25 @@ function Hud.refresh()
   local gen = Target.getGeneration()
   pcall(updateLayoutMode, count)
   if count == 0 then
-    local i = 1
-    while i <= SLOT_COUNT do
-      if not (arranging and slots[i].ghost) then
-        hideSlot(slots[i])
+    -- Build 120: hide every slot once, not every frame.
+    if not allHidden or hiddenArranging ~= arranging then
+      local i = 1
+      while i <= SLOT_COUNT do
+        if not (arranging and slots[i].ghost) then
+          hideSlot(slots[i])
+        end
+        i = i + 1
       end
-      i = i + 1
+      overflow:SetVisible(false)
+      allHidden = true
+      hiddenArranging = arranging
     end
-    overflow:SetVisible(false)
     lastGen = gen
     updateGhosts(list)
-    canvas:SetVisible(arranging)
+    setCanvasVisible(arranging)
     return
   end
+  allHidden = false
   local ramIndex = 1
   while ramIndex <= SLOT_COUNT do
     local command = list[ramIndex]
@@ -1047,7 +1123,7 @@ function Hud.refresh()
   end
 
   updateGhosts(list)
-  canvas:SetVisible(true)
+  setCanvasVisible(true)
 end
 
 function Hud.destroy()
@@ -1227,7 +1303,7 @@ function Hud.drawDrag()
       drag.lastX = mx
       drag.lastY = my
       heldRow = drag.row
-      if not dragPrinted then
+      if Dbg.on and not dragPrinted then
         dragPrinted = true
         local l, t, rw, rh = rowRect(drag.row or 1, s, w, h)
         print(string.format("QuickHack: drag res %dx%d scale %.4f bottom %.0f mouse %.0f,%.0f row %s rect %.0f,%.0f %.0fx%.0f", w, h, s, bottom, mx, my, tostring(drag.row), l, t, rw, rh))
