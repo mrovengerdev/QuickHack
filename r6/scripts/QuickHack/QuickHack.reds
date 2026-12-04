@@ -300,9 +300,11 @@ public class QuickHackHighlight extends IScriptable {
     return true;
   }
 
-  // Event-stack fill. sourceName is not the outline's QuickHackHover, so
-  // removing the fill does not remove the outline entry. Cancel must pass
-  // the same fill and outline slots that applied it.
+  // Ping's filled look in normal view is a forced-highlight event plus a
+  // reveal (ScriptedPuppet Ping removal undoes both). Direct
+  // ForceVisionAppearance only draws the border outside scanner mode.
+  // Cancel must pass the same fill and outline slots that applied it.
+  // sourceName is not the outline's QuickHackHover.
   public final static func ApplyFill(target: ref<GameObject>, fill: Int32, outline: Int32, on: Bool) -> Bool {
     let evt: ref<ForceVisionApperanceEvent>;
     let data: ref<FocusForcedHighlightData>;
@@ -311,7 +313,11 @@ public class QuickHackHighlight extends IScriptable {
       return false;
     };
     hud = new HighlightInstance();
-    hud.SetContext(HighlightContext.FULL, false, false, false);
+    if outline >= 1 && outline <= 7 {
+      hud.SetContext(HighlightContext.FULL, false, true, false);
+    } else {
+      hud.SetContext(HighlightContext.FILL, false, true, false);
+    };
     data = new FocusForcedHighlightData();
     data.sourceID = target.GetEntityID();
     data.sourceName = n"QuickHackFill";
@@ -321,8 +327,10 @@ public class QuickHackHighlight extends IScriptable {
     } else {
       data.outlineType = EFocusOutlineType.INVALID;
     };
-    data.priority = EPriority.Medium;
+    data.priority = EPriority.High;
+    data.patternType = VisionModePatternType.Netrunner;
     data.InitializeWithHudInstruction(hud);
+    data.isRevealed = true;
     data.inTransitionTime = 0.00;
     data.outTransitionTime = 0.00;
     evt = new ForceVisionApperanceEvent();
@@ -330,6 +338,7 @@ public class QuickHackHighlight extends IScriptable {
     evt.apply = on;
     evt.ignoreStackEvaluation = false;
     target.QueueEvent(evt);
+    GameObject.SendForceRevealObjectEvent(target, on, n"QuickHackFill");
     return true;
   }
 }

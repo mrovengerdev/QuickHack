@@ -15,7 +15,7 @@ local BAR_SCALE = 1.0
 local MIN_SCALE = 0.70
 local MAX_SCALE = 1.50
 local CFG = "bin/x64/plugins/cyber_engine_tweaks/mods/QuickHack/stream.cfg"
-local CFG_VER = 11
+local CFG_VER = 12
 local FONT = "base\\gameplay\\gui\\fonts\\industry\\industry.inkfontfamily"
 
 local color = { r = 1.5, g = 0.0, b = 0.0 }
@@ -37,6 +37,7 @@ local hover = {
   slotCar = 4,
   fillOn = true,      -- Highlighting: fill on quickhack execute
   fillDur = 0.5,
+  fillColor = 6,      -- Highlight color slot, independent of the outline
 }
 local STICKY_MAX = 30.0
 
@@ -82,7 +83,7 @@ local function rowToken(index)
 end
 
 local function hoverToken()
-  return string.format(" sticky=%.1f sticon=%d hlmethod=%d hl=%d hlscheme=%d hlblue=%d hlred=%d hlhuman=%d hlobject=%d hlcar=%d hfill=%d hfdur=%.2f", hover.stickyDeg, hover.stickyOn and 1 or 0, hover.method, hover.on and 1 or 0, hover.scheme, hover.slotBlue, hover.slotRed, hover.slotHuman, hover.slotObject, hover.slotCar, hover.fillOn and 1 or 0, hover.fillDur)
+  return string.format(" sticky=%.1f sticon=%d hlmethod=%d hl=%d hlscheme=%d hlblue=%d hlred=%d hlhuman=%d hlobject=%d hlcar=%d hfill=%d hfdur=%.2f hfcol=%d", hover.stickyDeg, hover.stickyOn and 1 or 0, hover.method, hover.on and 1 or 0, hover.scheme, hover.slotBlue, hover.slotRed, hover.slotHuman, hover.slotObject, hover.slotCar, hover.fillOn and 1 or 0, hover.fillDur, hover.fillColor)
 end
 
 local function saveCfg()
@@ -177,6 +178,11 @@ local function loadCfg()
     -- v6: palette slots verified in game; reset to the new defaults.
     hover.slotBlue, hover.slotRed = 6, 2
     hover.slotHuman, hover.slotObject, hover.slotCar = 6, 5, 4
+  end
+  hover.fillColor = slotOf("hfcol", hover.fillColor)
+  if tonumber(ver) < 12 then
+    -- v12: highlight color starts as the hackable outline slot. hfcol does not match hl= / hfill= / hfdur=.
+    hover.fillColor = hover.slotBlue
   end
   local ri = 1
   while ri <= 2 do
@@ -861,6 +867,11 @@ function Stream.drawSettings()
       local nfill, fillOk = slider("Highlight duration##hfdur", hover.fillDur, 0.1, 3.0, "%.1f")
       if fillOk then
         hover.fillDur = clamp(math.floor(nfill * 10 + 0.5) / 10, 0.1, 3.0)
+        changed = true
+      end
+      local picked = colorButtons("Highlight color", hover.fillColor, "hfcol")
+      if picked ~= hover.fillColor then
+        hover.fillColor = picked
         changed = true
       end
     end

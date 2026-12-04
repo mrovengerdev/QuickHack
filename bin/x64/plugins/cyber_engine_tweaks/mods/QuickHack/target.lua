@@ -815,10 +815,7 @@ local fillOutline = 0
 local fillUntil = 0
 local fillDirect = false
 
-local function applyStyled(entity, fill, outline, on, direct)
-  if direct then
-    return QuickHackHighlight.ApplyDirectStyled(entity, fill, outline, on)
-  end
+local function applyFill(entity, fill, outline, on)
   return QuickHackHighlight.ApplyFill(entity, fill, outline, on)
 end
 
@@ -840,11 +837,12 @@ local function clearFill(allowRestore)
   local restore = allowRestore and cfg ~= nil and cfg.on == true and hoveredKey == key and isDefined(hoveredEntity)
   if restore then
     local outlineSlot = highlightSlot(hoveredEntity, cfg)
+    local direct = cfg.method ~= 1
     pcall(function()
+      QuickHackHighlight.ApplyFill(entity, slot or 1, outline, false)
       if direct then
-        return QuickHackHighlight.ApplyDirectStyled(hoveredEntity, 0, outlineSlot, true)
+        return QuickHackHighlight.ApplyDirect(hoveredEntity, outlineSlot, true)
       end
-      QuickHackHighlight.ApplyFill(entity, slot, outline, false)
       return QuickHackHighlight.Apply(hoveredEntity, outlineSlot, true)
     end)
     print("QuickHack: highlight clear restore=outline")
@@ -852,7 +850,7 @@ local function clearFill(allowRestore)
   end
   if isDefined(entity) then
     pcall(function()
-      applyStyled(entity, slot or 1, outline, false, direct)
+      applyFill(entity, slot or 1, outline, false)
     end)
   end
   print("QuickHack: highlight clear restore=none")
@@ -887,26 +885,28 @@ function Target.onHackExecuted()
   if fillKey ~= nil and fillKey ~= key then
     clearFill(false)
   end
-  local slot = highlightSlot(entity, cfg)
+  local color = cfg.fillColor or 6
+  if color < 1 or color > 7 then
+    color = 6
+  end
   local outline = 0
   if cfg.on == true then
-    outline = slot
+    outline = highlightSlot(entity, cfg)
   end
-  local direct = cfg.method ~= 1
   local dur = cfg.fillDur or 0.5
   local ok, applied = pcall(function()
-    return applyStyled(entity, slot, outline, true, direct)
+    return applyFill(entity, color, outline, true)
   end)
   if not ok or applied ~= true then
     return
   end
   fillEntity = entity
   fillKey = key
-  fillSlot = slot
+  fillSlot = color
   fillOutline = outline
-  fillDirect = direct
+  fillDirect = false
   fillUntil = os.clock() + dur
-  print(string.format("QuickHack: highlight apply %s slot=%d dur=%.1f method=%s", kindOf(entity) or "other", slot, dur, direct and "direct" or "event"))
+  print(string.format("QuickHack: highlight apply %s color=%d dur=%.1f method=event path=ping-reveal", kindOf(entity) or "other", color, dur))
 end
 
 function Target.tick(dt)
