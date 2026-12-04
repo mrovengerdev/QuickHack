@@ -15,7 +15,7 @@ local BAR_SCALE = 1.0
 local MIN_SCALE = 0.70
 local MAX_SCALE = 1.50
 local CFG = "bin/x64/plugins/cyber_engine_tweaks/mods/QuickHack/stream.cfg"
-local CFG_VER = 10
+local CFG_VER = 11
 local FONT = "base\\gameplay\\gui\\fonts\\industry\\industry.inkfontfamily"
 
 local color = { r = 1.5, g = 0.0, b = 0.0 }
@@ -35,6 +35,8 @@ local hover = {
   slotHuman = 6,
   slotObject = 5,
   slotCar = 4,
+  fillOn = true,      -- Highlighting: fill on quickhack execute
+  fillDur = 0.5,
 }
 local STICKY_MAX = 30.0
 
@@ -80,7 +82,7 @@ local function rowToken(index)
 end
 
 local function hoverToken()
-  return string.format(" sticky=%.1f sticon=%d hlmethod=%d hl=%d hlscheme=%d hlblue=%d hlred=%d hlhuman=%d hlobject=%d hlcar=%d", hover.stickyDeg, hover.stickyOn and 1 or 0, hover.method, hover.on and 1 or 0, hover.scheme, hover.slotBlue, hover.slotRed, hover.slotHuman, hover.slotObject, hover.slotCar)
+  return string.format(" sticky=%.1f sticon=%d hlmethod=%d hl=%d hlscheme=%d hlblue=%d hlred=%d hlhuman=%d hlobject=%d hlcar=%d hfill=%d hfdur=%.2f", hover.stickyDeg, hover.stickyOn and 1 or 0, hover.method, hover.on and 1 or 0, hover.scheme, hover.slotBlue, hover.slotRed, hover.slotHuman, hover.slotObject, hover.slotCar, hover.fillOn and 1 or 0, hover.fillDur)
 end
 
 local function saveCfg()
@@ -155,6 +157,15 @@ local function loadCfg()
   hover.slotHuman = slotOf("hlhuman", hover.slotHuman)
   hover.slotObject = slotOf("hlobject", hover.slotObject)
   hover.slotCar = slotOf("hlcar", hover.slotCar)
+  hover.fillDur = clamp(num("hfdur") or hover.fillDur, 0.1, 3.0)
+  if num("hfill") == 0 then
+    hover.fillOn = false
+  end
+  if tonumber(ver) < 11 then
+    -- v11: Highlighting defaults on, 0.5s. hfill/hfdur do not match hl= or hlmethod=.
+    hover.fillOn = true
+    hover.fillDur = 0.5
+  end
   if tonumber(ver) < 8 then
     -- v8: default sticky range 12/8 -> 2.5. Only configs still on an old default move; custom values are kept.
     local deg = hover.stickyDeg
@@ -836,6 +847,22 @@ function Stream.drawSettings()
       hover.method = 1
       changed = true
     end
+    end
+
+    ImGui.Spacing()
+    section("HIGHLIGHTING")
+    local fillNext, fillHit = ImGui.Checkbox("Highlighting (fill on quickhack execute)", hover.fillOn)
+    if type(fillNext) == "boolean" and fillNext ~= hover.fillOn then
+      hover.fillOn = fillNext
+      changed = true
+    end
+    if hover.fillOn then
+      label("Highlight duration (s)")
+      local nfill, fillOk = slider("Highlight duration##hfdur", hover.fillDur, 0.1, 3.0, "%.1f")
+      if fillOk then
+        hover.fillDur = clamp(math.floor(nfill * 10 + 0.5) / 10, 0.1, 3.0)
+        changed = true
+      end
     end
 
     ImGui.Spacing()

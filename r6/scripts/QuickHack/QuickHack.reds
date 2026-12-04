@@ -255,6 +255,83 @@ public class QuickHackHighlight extends IScriptable {
     target.QueueEvent(evt);
     return true;
   }
+
+  // highlightType whose GetFillColorIndex equals the outline palette slot.
+  // The event path cannot write VisionAppearance.fill directly.
+  public final static func FillTypeForSlot(slot: Int32) -> EFocusForcedHighlightType {
+    switch slot {
+      case 1:
+        return EFocusForcedHighlightType.QUEST;
+      case 2:
+        return EFocusForcedHighlightType.NEUTRAL;
+      case 3:
+        return EFocusForcedHighlightType.DISTRACTION;
+      case 4:
+        return EFocusForcedHighlightType.CLUE;
+      case 5:
+        return EFocusForcedHighlightType.IMPORTANT_INTERACTION;
+      case 6:
+        return EFocusForcedHighlightType.WEAKSPOT;
+      case 7:
+        return EFocusForcedHighlightType.AOE;
+    };
+    return EFocusForcedHighlightType.INVALID;
+  }
+
+  // One native slot: fill and outline together. on=false cancels the slot.
+  public final static func ApplyDirectStyled(target: ref<GameObject>, fill: Int32, outline: Int32, on: Bool) -> Bool {
+    let appearance: VisionAppearance;
+    let vision: ref<VisionModeSystem>;
+    if !IsDefined(target) {
+      return false;
+    };
+    vision = GameInstance.GetVisionModeSystem(target.GetGame());
+    if !IsDefined(vision) {
+      return false;
+    };
+    if on {
+      appearance.fill = fill;
+      appearance.outline = outline;
+      appearance.showThroughWalls = false;
+      vision.ForceVisionAppearance(target, appearance, 0.00);
+    } else {
+      vision.CancelForceVisionAppearance(target, 0.00);
+    };
+    return true;
+  }
+
+  // Event-stack fill. sourceName is not the outline's QuickHackHover, so
+  // removing the fill does not remove the outline entry. Cancel must pass
+  // the same fill and outline slots that applied it.
+  public final static func ApplyFill(target: ref<GameObject>, fill: Int32, outline: Int32, on: Bool) -> Bool {
+    let evt: ref<ForceVisionApperanceEvent>;
+    let data: ref<FocusForcedHighlightData>;
+    let hud: ref<HighlightInstance>;
+    if !IsDefined(target) || fill < 1 || fill > 7 {
+      return false;
+    };
+    hud = new HighlightInstance();
+    hud.SetContext(HighlightContext.FULL, false, false, false);
+    data = new FocusForcedHighlightData();
+    data.sourceID = target.GetEntityID();
+    data.sourceName = n"QuickHackFill";
+    data.highlightType = QuickHackHighlight.FillTypeForSlot(fill);
+    if outline >= 1 && outline <= 7 {
+      data.outlineType = QuickHackHighlight.OutlineForSlot(outline);
+    } else {
+      data.outlineType = EFocusOutlineType.INVALID;
+    };
+    data.priority = EPriority.Medium;
+    data.InitializeWithHudInstruction(hud);
+    data.inTransitionTime = 0.00;
+    data.outTransitionTime = 0.00;
+    evt = new ForceVisionApperanceEvent();
+    evt.forcedHighlight = data;
+    evt.apply = on;
+    evt.ignoreStackEvaluation = false;
+    target.QueueEvent(evt);
+    return true;
+  }
 }
 
 public class QuickHackAim extends IScriptable {

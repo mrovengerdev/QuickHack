@@ -160,6 +160,9 @@ function Cast.tryCast(slotIndex)
     end
     return
   end
+  pcall(function()
+    Target.onHackExecuted()
+  end)
   notify(slotIndex, true)
   local okStream, streamMod = pcall(require, "stream")
   if okStream and type(streamMod) == "table" and type(streamMod.push) == "function" then

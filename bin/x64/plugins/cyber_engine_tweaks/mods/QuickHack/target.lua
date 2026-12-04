@@ -805,12 +805,117 @@ function Target.install()
   end
 end
 
+-- Fill (Highlighting) is a separate appearance from the outline. It must not
+-- write hlEntity: the 114 guard reads that. One fill at a time; a new execute
+-- on another target clears the previous fill immediately.
+local fillEntity = nil
+local fillKey = nil
+local fillSlot = nil
+local fillOutline = 0
+local fillUntil = 0
+local fillDirect = false
+
+local function applyStyled(entity, fill, outline, on, direct)
+  if direct then
+    return QuickHackHighlight.ApplyDirectStyled(entity, fill, outline, on)
+  end
+  return QuickHackHighlight.ApplyFill(entity, fill, outline, on)
+end
+
+local function clearFill(allowRestore)
+  if fillKey == nil then
+    return
+  end
+  local entity = fillEntity
+  local slot = fillSlot
+  local outline = fillOutline
+  local direct = fillDirect
+  local key = fillKey
+  fillEntity = nil
+  fillKey = nil
+  fillSlot = nil
+  fillOutline = 0
+  fillUntil = 0
+  local cfg = hoverCfg()
+  local restore = allowRestore and cfg ~= nil and cfg.on == true and hoveredKey == key and isDefined(hoveredEntity)
+  if restore then
+    local outlineSlot = highlightSlot(hoveredEntity, cfg)
+    pcall(function()
+      if direct then
+        return QuickHackHighlight.ApplyDirectStyled(hoveredEntity, 0, outlineSlot, true)
+      end
+      QuickHackHighlight.ApplyFill(entity, slot, outline, false)
+      return QuickHackHighlight.Apply(hoveredEntity, outlineSlot, true)
+    end)
+    print("QuickHack: highlight clear restore=outline")
+    return
+  end
+  if isDefined(entity) then
+    pcall(function()
+      applyStyled(entity, slot or 1, outline, false, direct)
+    end)
+  end
+  print("QuickHack: highlight clear restore=none")
+end
+
+local function maintainFill(now, forceClear)
+  if fillKey == nil then
+    return
+  end
+  if forceClear or hoveredKey ~= fillKey or not isDefined(fillEntity) then
+    clearFill(false)
+    return
+  end
+  if now >= fillUntil then
+    clearFill(true)
+  end
+end
+
+function Target.onHackExecuted()
+  local cfg = hoverCfg()
+  if cfg == nil or cfg.fillOn ~= true then
+    return
+  end
+  local entity = hoveredEntity
+  if not isDefined(entity) then
+    return
+  end
+  local key = entityIdKey(entity)
+  if key == nil then
+    return
+  end
+  if fillKey ~= nil and fillKey ~= key then
+    clearFill(false)
+  end
+  local slot = highlightSlot(entity, cfg)
+  local outline = 0
+  if cfg.on == true then
+    outline = slot
+  end
+  local direct = cfg.method ~= 1
+  local dur = cfg.fillDur or 0.5
+  local ok, applied = pcall(function()
+    return applyStyled(entity, slot, outline, true, direct)
+  end)
+  if not ok or applied ~= true then
+    return
+  end
+  fillEntity = entity
+  fillKey = key
+  fillSlot = slot
+  fillOutline = outline
+  fillDirect = direct
+  fillUntil = os.clock() + dur
+  print(string.format("QuickHack: highlight apply %s slot=%d dur=%.1f method=%s", kindOf(entity) or "other", slot, dur, direct and "direct" or "event"))
+end
+
 function Target.tick(dt)
   local now = os.clock()
   if hidden() then
     nextFillAt = 0
     clearDisplay()
     updateHighlight(now, false)
+    maintainFill(now, true)
     return
   end
 
@@ -823,9 +928,11 @@ function Target.tick(dt)
       seenFillErrors[msg] = true
       print("QuickHack: acquire failed: " .. msg)
     end
+    maintainFill(now, false)
     return
   end
   pcall(updateHighlight, now, armed == true)
+  maintainFill(now, false)
   if not armed then
     return
   end
