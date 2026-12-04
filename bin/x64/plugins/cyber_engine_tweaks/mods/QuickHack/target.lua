@@ -808,25 +808,88 @@ end
 -- Fill (Highlighting) is a separate appearance from the outline. It must not
 -- write hlEntity: the 114 guard reads that. One fill at a time; a new execute
 -- on another target clears the previous fill immediately.
+-- os.clock() is process CPU time and can run faster than wall time. Targeting,
+-- sticky, and anchor keep using it. The fill timer uses onUpdate dt only.
 local fillEntity = nil
 local fillKey = nil
 local fillSlot = nil
 local fillOutline = 0
 local fillUntil = 0
 local fillDirect = false
+local fillClock = 0
+local FILL_FLOOR = 0.3
+local blueFillLogged = false
 
 local function applyFill(entity, fill, outline, on)
   return QuickHackHighlight.ApplyFill(entity, fill, outline, on)
 end
 
-local function clearFill(allowRestore)
+local function finiteNumber(value)
+  return type(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
+end
+
+local function parseSpan(text)
+  if type(text) ~= "string" then
+    return nil, nil
+  end
+  local normalized = string.gsub(text, ",", ".")
+  local upload, effect = string.match(normalized, "([%+%-]?%d+%.?%d*)%s+([%+%-]?%d+%.?%d*)")
+  return tonumber(upload), tonumber(effect)
+end
+
+-- QuickhackData.m_uploadTime / m_duration. Accessor first: Lua reads of some
+-- fields on this class come back empty. Direct field read is the fallback.
+local function commandSpan(command)
+  local upload, effect
+  if command == nil then
+    return nil, nil
+  end
+  local ok, text = pcall(function()
+    return QuickHackCast.CommandTimes(command)
+  end)
+  if ok then
+    upload, effect = parseSpan(text)
+  end
+  if not finiteNumber(upload) then
+    pcall(function()
+      upload = tonumber(command.m_uploadTime)
+    end)
+  end
+  if not finiteNumber(effect) then
+    pcall(function()
+      effect = tonumber(command.m_duration)
+    end)
+  end
+  return upload, effect
+end
+
+local function fillLength(command)
+  local upload, effect = commandSpan(command)
+  local uploadOk = finiteNumber(upload) and upload >= 0
+  local effectOk = finiteNumber(effect) and effect > 0
+  local uploadS = uploadOk and upload or 0
+  local effectS = effectOk and effect or 0
+  local caseName = effectOk and "upload+effect" or "upload-only"
+  if not uploadOk and not effectOk then
+    caseName = "floor"
+  end
+  local total = uploadS + effectS
+  if total < FILL_FLOOR then
+    total = FILL_FLOOR
+    if caseName ~= "floor" then
+      caseName = caseName .. "+floor"
+    end
+  end
+  return uploadS, effectS, total, caseName
+end
+
+local function clearFill(allowRestore, reason)
   if fillKey == nil then
     return
   end
   local entity = fillEntity
   local slot = fillSlot
   local outline = fillOutline
-  local direct = fillDirect
   local key = fillKey
   fillEntity = nil
   fillKey = nil
@@ -835,6 +898,7 @@ local function clearFill(allowRestore)
   fillUntil = 0
   local cfg = hoverCfg()
   local restore = allowRestore and cfg ~= nil and cfg.on == true and hoveredKey == key and isDefined(hoveredEntity)
+  local why = reason or "moved"
   if restore then
     local outlineSlot = highlightSlot(hoveredEntity, cfg)
     local direct = cfg.method ~= 1
@@ -845,7 +909,7 @@ local function clearFill(allowRestore)
       end
       return QuickHackHighlight.Apply(hoveredEntity, outlineSlot, true)
     end)
-    print("QuickHack: highlight clear restore=outline")
+    print("QuickHack: highlight clear restore=outline reason=" .. why)
     return
   end
   if isDefined(entity) then
@@ -853,23 +917,27 @@ local function clearFill(allowRestore)
       applyFill(entity, slot or 1, outline, false)
     end)
   end
-  print("QuickHack: highlight clear restore=none")
+  print("QuickHack: highlight clear restore=none reason=" .. why)
 end
 
 local function maintainFill(now, forceClear)
   if fillKey == nil then
     return
   end
-  if forceClear or hoveredKey ~= fillKey or not isDefined(fillEntity) then
-    clearFill(false)
+  if forceClear then
+    clearFill(false, "menu")
+    return
+  end
+  if hoveredKey ~= fillKey or not isDefined(fillEntity) then
+    clearFill(false, "moved")
     return
   end
   if now >= fillUntil then
-    clearFill(true)
+    clearFill(true, "expired")
   end
 end
 
-function Target.onHackExecuted()
+function Target.onHackExecuted(command)
   local cfg = hoverCfg()
   if cfg == nil or cfg.fillOn ~= true then
     return
@@ -883,39 +951,56 @@ function Target.onHackExecuted()
     return
   end
   if fillKey ~= nil and fillKey ~= key then
-    clearFill(false)
+    clearFill(false, "retarget")
   end
   local color = cfg.fillColor or 6
   if color < 1 or color > 7 then
     color = 6
   end
+  local okIndex, indexed = pcall(function()
+    return QuickHackHighlight.FillIndexForButton(color)
+  end)
+  if not okIndex or type(indexed) ~= "number" or indexed < 1 or indexed > 7 then
+    print("QuickHack: highlight fill index failed for color=" .. tostring(color))
+    return
+  end
+  local fill = indexed
   local outline = 0
   if cfg.on == true then
     outline = highlightSlot(entity, cfg)
   end
-  local dur = cfg.fillDur or 0.5
+  local uploadS, effectS, total, caseName = fillLength(command)
   local ok, applied = pcall(function()
-    return applyFill(entity, color, outline, true)
+    return applyFill(entity, fill, outline, true)
   end)
   if not ok or applied ~= true then
     return
   end
   fillEntity = entity
   fillKey = key
-  fillSlot = color
+  fillSlot = fill
   fillOutline = outline
   fillDirect = false
-  fillUntil = os.clock() + dur
-  print(string.format("QuickHack: highlight apply %s color=%d dur=%.1f method=event path=ping-reveal", kindOf(entity) or "other", color, dur))
+  fillUntil = fillClock + total
+  if color == 6 and not blueFillLogged then
+    blueFillLogged = true
+    print("QuickHack: highlight blue has no fill slot; closest fill=5 Light Blue")
+  end
+  print(string.format("QuickHack: highlight apply %s color=%d fill=%d upload=%.2f effect=%.2f total=%.2f path=ping-reveal case=%s", kindOf(entity) or "other", color, fill, uploadS, effectS, total, caseName))
 end
 
 function Target.tick(dt)
   local now = os.clock()
+  local step = dt
+  if type(step) ~= "number" or step ~= step or step < 0 then
+    step = 0
+  end
+  fillClock = fillClock + step
   if hidden() then
     nextFillAt = 0
     clearDisplay()
     updateHighlight(now, false)
-    maintainFill(now, true)
+    maintainFill(fillClock, true)
     return
   end
 
@@ -928,11 +1013,11 @@ function Target.tick(dt)
       seenFillErrors[msg] = true
       print("QuickHack: acquire failed: " .. msg)
     end
-    maintainFill(now, false)
+    maintainFill(fillClock, false)
     return
   end
   pcall(updateHighlight, now, armed == true)
-  maintainFill(now, false)
+  maintainFill(fillClock, false)
   if not armed then
     return
   end

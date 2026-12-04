@@ -256,7 +256,37 @@ public class QuickHackHighlight extends IScriptable {
     return true;
   }
 
-  // highlightType whose GetFillColorIndex equals the outline palette slot.
+  // Fill palette is not the outline palette. Maxwell, build 117, button n sent
+  // fill index n: Green->Yellow, Red->Gray, Light Blue->White, Orange->Green,
+  // Yellow->Light Blue, Blue->Orange, White->Red.
+  // Fill index -> color: 1 Yellow, 2 Gray, 3 White, 4 Green, 5 Light Blue,
+  // 6 Orange, 7 Red.
+  // Button -> fill index: Green 4, Red 7, Light Blue 5, Orange 6, Yellow 1,
+  // White 3. Blue: GetFillColorIndex (vanilla 53385-53419) returns 0 for NPC
+  // and the INVALID fallthrough, and 1-7 for every other EFocusForcedHighlightType.
+  // Nothing returns 8+. Index 0 is not a blue slot, and ApplyFill rejects fill < 1.
+  // Blue uses the closest fill, 5 (Light Blue).
+  public final static func FillIndexForButton(button: Int32) -> Int32 {
+    switch button {
+      case 1:
+        return 4;
+      case 2:
+        return 7;
+      case 3:
+        return 5;
+      case 4:
+        return 6;
+      case 5:
+        return 1;
+      case 6:
+        return 5;
+      case 7:
+        return 3;
+    };
+    return 0;
+  }
+
+  // highlightType whose GetFillColorIndex equals the fill index (not the button).
   // The event path cannot write VisionAppearance.fill directly.
   public final static func FillTypeForSlot(slot: Int32) -> EFocusForcedHighlightType {
     switch slot {
@@ -687,6 +717,16 @@ public class QuickHackCast extends IScriptable {
       return "nil";
     };
     return "locked=" + BoolToString(command.m_isLocked) + " reason=" + command.m_inactiveReason + " cd=" + FloatToString(command.m_cooldown) + " tweak=" + TDBID.ToStringDEBUG(command.m_cooldownTweak) + " action=" + BoolToString(IsDefined(command.m_action));
+  }
+
+  // Lua reads of some QuickhackData fields come back empty (see LockReason).
+  // "upload duration" of the executed command. Puppets, devices, and vehicles
+  // all store those on QuickhackData.
+  public final static func CommandTimes(command: ref<QuickhackData>) -> String {
+    if !IsDefined(command) {
+      return "";
+    };
+    return FloatToString(command.m_uploadTime) + " " + FloatToString(command.m_duration);
   }
 
   public final static func Execute(player: ref<GameObject>, command: ref<QuickhackData>) -> Bool {

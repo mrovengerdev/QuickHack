@@ -161,7 +161,7 @@ function Cast.tryCast(slotIndex)
     return
   end
   pcall(function()
-    Target.onHackExecuted()
+    Target.onHackExecuted(command)
   end)
   notify(slotIndex, true)
   local okStream, streamMod = pcall(require, "stream")
