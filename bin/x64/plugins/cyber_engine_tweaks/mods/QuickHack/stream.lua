@@ -16,7 +16,7 @@ local BAR_SCALE = 1.0
 local MIN_SCALE = 0.70
 local MAX_SCALE = 1.50
 local CFG = "bin/x64/plugins/cyber_engine_tweaks/mods/QuickHack/stream.cfg"
-local CFG_VER = 14
+local CFG_VER = 15
 local FONT = "base\\gameplay\\gui\\fonts\\industry\\industry.inkfontfamily"
 
 local color = { r = 1.5, g = 0.0, b = 0.0 }
@@ -27,7 +27,6 @@ local opacity = 0.82
 -- Sticky targeting + hover outline settings (build 104).
 local hover = {
   stickyDeg = 2.5,    -- 0 = sticky targeting off
-  method = 0,         -- 0 = direct vision-system outline, 1 = vision event (builds 104-110)
   stickyOn = false,   -- "Enable sticky targeting" (off = build 103 hover only)
   on = true,          -- Hover Outlining toggle
   scheme = 0,         -- 0 = blue/red by hackable, 1 = per object type
@@ -84,7 +83,7 @@ local function rowToken(index)
 end
 
 local function hoverToken()
-  return string.format(" sticky=%.1f sticon=%d hlmethod=%d hl=%d hlscheme=%d hlblue=%d hlred=%d hlhuman=%d hlobject=%d hlcar=%d hfill=%d hfcol=%d dbg=%d", hover.stickyDeg, hover.stickyOn and 1 or 0, hover.method, hover.on and 1 or 0, hover.scheme, hover.slotBlue, hover.slotRed, hover.slotHuman, hover.slotObject, hover.slotCar, hover.fillOn and 1 or 0, hover.fillColor, hover.debug and 1 or 0)
+  return string.format(" sticky=%.1f sticon=%d hl=%d hlscheme=%d hlblue=%d hlred=%d hlhuman=%d hlobject=%d hlcar=%d hfill=%d hfcol=%d dbg=%d", hover.stickyDeg, hover.stickyOn and 1 or 0, hover.on and 1 or 0, hover.scheme, hover.slotBlue, hover.slotRed, hover.slotHuman, hover.slotObject, hover.slotCar, hover.fillOn and 1 or 0, hover.fillColor, hover.debug and 1 or 0)
 end
 
 local function saveCfg()
@@ -143,7 +142,7 @@ local function loadCfg()
   end
   hover.stickyDeg = clamp(num("sticky") or hover.stickyDeg, 0, STICKY_MAX)
   hover.stickyOn = num("sticon") == 1
-  hover.method = (num("hlmethod") == 1) and 1 or 0
+  -- v15: the outline is always the vision event path. An old hlmethod key is ignored and not written back.
   -- v14: debug logs, off by default. Older configs have no dbg key.
   hover.debug = tonumber(ver) >= 14 and num("dbg") == 1
   Dbg.on = hover.debug
@@ -847,16 +846,6 @@ function Stream.drawSettings()
       pick("Human", "slotHuman", "hlhuman")
       pick("Object", "slotObject", "hlobject")
       pick("Car", "slotCar", "hlcar")
-    end
-    local mDirect = ImGui.RadioButton("Outline method: direct (default)", hover.method == 0)
-    if mDirect == true and hover.method ~= 0 then
-      hover.method = 0
-      changed = true
-    end
-    local mEvent = ImGui.RadioButton("Outline method: vision event (old)", hover.method == 1)
-    if mEvent == true and hover.method ~= 1 then
-      hover.method = 1
-      changed = true
     end
     end
 

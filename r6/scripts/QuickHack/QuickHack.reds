@@ -203,33 +203,12 @@ public class QuickHackHighlight extends IScriptable {
     return EFocusOutlineType.INVALID;
   }
 
-  // Direct path: talks to the vision system only. No ForceVisionApperanceEvent,
-  // so none of the vision component's stack / HUD refresh / reveal handling
-  // runs for the target. Outline-only (fill 0). slot = outline palette index.
-  public final static func ApplyDirect(target: ref<GameObject>, slot: Int32, on: Bool) -> Bool {
-    let appearance: VisionAppearance;
-    let vision: ref<VisionModeSystem>;
-    if !IsDefined(target) || slot < 1 || slot > 7 {
-      return false;
-    };
-    vision = GameInstance.GetVisionModeSystem(target.GetGame());
-    if !IsDefined(vision) {
-      return false;
-    };
-    if on {
-      appearance.fill = 0;
-      appearance.outline = slot;
-      appearance.showThroughWalls = false;
-      vision.ForceVisionAppearance(target, appearance, 0.15);
-    } else {
-      vision.CancelForceVisionAppearance(target, 0.15);
-    };
-    return true;
-  }
-
   // Outline-only (no fill) forced outline through the same
   // ForceVisionApperanceEvent path the game uses for focus mode and Ping.
-  // Remove with the same slot that applied it.
+  // Build 121: the only outline path (no direct native calls), so Ping and
+  // other highlights stay on the vision component's stack and come back when
+  // this entry is removed. Instant: zero transitions. Remove with the same
+  // slot that applied it.
   public final static func Apply(target: ref<GameObject>, slot: Int32, on: Bool) -> Bool {
     let evt: ref<ForceVisionApperanceEvent>;
     let data: ref<FocusForcedHighlightData>;
@@ -238,7 +217,7 @@ public class QuickHackHighlight extends IScriptable {
       return false;
     };
     hud = new HighlightInstance();
-    hud.SetContext(HighlightContext.OUTLINE, false, false, false);
+    hud.SetContext(HighlightContext.OUTLINE, false, false, true);
     data = new FocusForcedHighlightData();
     data.sourceID = target.GetEntityID();
     data.sourceName = n"QuickHackHover";
@@ -246,8 +225,8 @@ public class QuickHackHighlight extends IScriptable {
     data.outlineType = QuickHackHighlight.OutlineForSlot(slot);
     data.priority = EPriority.Medium;
     data.InitializeWithHudInstruction(hud);
-    data.inTransitionTime = 0.15;
-    data.outTransitionTime = 0.15;
+    data.inTransitionTime = 0.00;
+    data.outTransitionTime = 0.00;
     evt = new ForceVisionApperanceEvent();
     evt.forcedHighlight = data;
     evt.apply = on;
@@ -306,28 +285,6 @@ public class QuickHackHighlight extends IScriptable {
         return EFocusForcedHighlightType.AOE;
     };
     return EFocusForcedHighlightType.INVALID;
-  }
-
-  // One native slot: fill and outline together. on=false cancels the slot.
-  public final static func ApplyDirectStyled(target: ref<GameObject>, fill: Int32, outline: Int32, on: Bool) -> Bool {
-    let appearance: VisionAppearance;
-    let vision: ref<VisionModeSystem>;
-    if !IsDefined(target) {
-      return false;
-    };
-    vision = GameInstance.GetVisionModeSystem(target.GetGame());
-    if !IsDefined(vision) {
-      return false;
-    };
-    if on {
-      appearance.fill = fill;
-      appearance.outline = outline;
-      appearance.showThroughWalls = false;
-      vision.ForceVisionAppearance(target, appearance, 0.00);
-    } else {
-      vision.CancelForceVisionAppearance(target, 0.00);
-    };
-    return true;
   }
 
   // Ping's filled look in normal view is a forced-highlight event plus a

@@ -13,10 +13,9 @@ local outOfSightAt = nil
 local hlEntity = nil
 local hlKey = nil
 local hlSlot = nil
-local hlDirect = false
 local hlCheckAt = 0
--- Observer only (build 119): last setHighlight change per entity key, so fill code
--- can tell when an outline cancel/apply may have wiped the shared native slot.
+-- Last setHighlight cancel/apply per entity key. Build 121: kept as a record only
+-- (the outline-wipe refill that read it is gone with the direct path).
 local hlTouch = {}
 local hlTouchSeq = 0
 local hlHackable = true
@@ -707,58 +706,54 @@ local function refreshHackable(now)
   hlHackable = usable
 end
 
+-- Build 121: event path only (QuickHackHover, Medium, instant). The outline
+-- never writes the native vision slot itself; the vision component's stack
+-- resolves it against Ping (Medium, earlier) and the fill (High).
 local function setHighlight(entity, slot)
-  local cfg = hoverCfg()
-  local direct = cfg ~= nil and cfg.method ~= 1
-  -- Build 120: same entity, direct path, slot change only (the hackable flip):
-  -- apply the new slot over the old one. A cancel first would clear the shared
-  -- native slot and fade the outline out and back in. The apply below still
-  -- records the touch, so the 119 fill refill logic sees the change.
-  local swap = entity ~= nil and slot ~= nil and direct and hlDirect and hlSlot ~= nil
-    and hlKey ~= nil and hlKey == hoveredKey and entity == hoveredEntity and isDefined(hlEntity)
   local old = hlEntity
   local oldSlot = hlSlot
-  if not swap and isDefined(hlEntity) and hlSlot ~= nil then
-    local wasDirect = hlDirect
+  local oldKey = hlKey
+  local hadOld = isDefined(old) and oldSlot ~= nil
+  -- Same entity, new slot (hackable flip): add the new entry first, then remove
+  -- the old one, so the entity is never left without an outline for a frame.
+  local flip = hadOld and entity ~= nil and slot ~= nil and slot ~= oldSlot
+    and oldKey ~= nil and oldKey == hoveredKey and entity == hoveredEntity
+  local function cancelOld()
     pcall(function()
-      if wasDirect then
-        QuickHackHighlight.ApplyDirect(old, oldSlot, false)
-      else
-        QuickHackHighlight.Apply(old, oldSlot, false)
-      end
+      QuickHackHighlight.Apply(old, oldSlot, false)
     end)
     if Dbg.on then
-      print(string.format("QuickHack: outline cancel %s", wasDirect and "direct" or "event"))
+      print("QuickHack: outline cancel event")
     end
-    if hlKey ~= nil then
+    if oldKey ~= nil then
       hlTouchSeq = hlTouchSeq + 1
-      hlTouch[hlKey] = hlTouchSeq
+      hlTouch[oldKey] = hlTouchSeq
     end
+  end
+  if hadOld and not flip then
+    cancelOld()
   end
   hlEntity = nil
   hlKey = nil
   hlSlot = nil
   if entity ~= nil and slot ~= nil then
     local ok, applied = pcall(function()
-      if direct then
-        return QuickHackHighlight.ApplyDirect(entity, slot, true)
-      end
       return QuickHackHighlight.Apply(entity, slot, true)
     end)
     if ok and applied == true then
       hlEntity = entity
       hlKey = entityIdKey(entity)
       hlSlot = slot
-      hlDirect = direct
+      if flip then
+        cancelOld()
+      end
       if hlKey ~= nil then
         hlTouchSeq = hlTouchSeq + 1
         hlTouch[hlKey] = hlTouchSeq
       end
     else
-      if swap then
-        pcall(function()
-          QuickHackHighlight.ApplyDirect(old, oldSlot, false)
-        end)
+      if flip then
+        cancelOld()
       end
       if not hlErrorPrinted then
         hlErrorPrinted = true
@@ -858,9 +853,8 @@ local function noteTarget(entity, path)
     hlmatch = isDefined(hlEntity) and sameEntity(entity, hlEntity)
   end
   local hl = (cfg ~= nil and cfg.on == true) and 1 or 0
-  local method = (cfg ~= nil and cfg.method == 1) and "event" or "direct"
   local sticky = (cfg ~= nil and cfg.stickyOn == true) and "on" or "off"
-  print(string.format("QuickHack: target %s path=%s body=%.1f outline=%d outmatch=%s method=%s sticky=%s", kind, path or "none", body, hl, tostring(hlmatch), method, sticky))
+  print(string.format("QuickHack: target %s path=%s body=%.1f outline=%d outmatch=%s sticky=%s", kind, path or "none", body, hl, tostring(hlmatch), sticky))
 end
 
 local function acquire(entity, source)
@@ -920,9 +914,7 @@ end
 -- os.clock() is process CPU time and can run faster than wall time. Targeting,
 -- sticky, and anchor keep using it. The fill timer uses onUpdate dt only.
 local fills = {}
-local pendingRestore = {}
 local fillClock = 0
-local tickCount = 0
 local FILL_FLOOR = 0.3
 local blueFillLogged = false
 
@@ -998,86 +990,50 @@ local function shownOutline(key, cfg)
   return 0
 end
 
--- Ends one entry. expired + still the outlined target: the fill is cancelled
--- and the outline is re-applied two ticks later (the cancel is a queued event
--- that clears the native slot, so a same-tick direct outline would be wiped).
+-- Ends one entry (fill event + reveal off). Build 121: nothing is re-applied by
+-- hand. The outline's own stack entry (QuickHackHover) is still on the vision
+-- component's stack while the target is selected, so removing the fill entry
+-- lets the game fall back to it (or to Ping, or to nothing).
 local function clearFill(key, reason)
   local entry = fills[key]
   if entry == nil then
     return
   end
   fills[key] = nil
-  local cfg = hoverCfg()
-  local restore = reason == "expired" and cfg ~= nil and cfg.on == true and hoveredKey == key and hlKey == key and isDefined(hlEntity) and hlSlot ~= nil
   if isDefined(entry.entity) then
     pcall(function()
       applyFill(entry.entity, entry.fill, entry.outline, false)
     end)
   end
-  if restore then
-    pendingRestore[#pendingRestore + 1] = { key = key, at = tickCount + 2 }
-    if Dbg.on then
-      print("QuickHack: highlight clear restore=outline reason=" .. reason)
-    end
-    return
-  end
   if Dbg.on then
-    print("QuickHack: highlight clear restore=none reason=" .. reason)
+    local cfg = hoverCfg()
+    local restore = reason == "expired" and cfg ~= nil and cfg.on == true and hoveredKey == key and hlKey == key and isDefined(hlEntity) and hlSlot ~= nil
+    print("QuickHack: highlight clear restore=" .. (restore and "outline" or "none") .. " reason=" .. reason)
   end
 end
 
-local function processRestores()
-  local keep = {}
-  for i = 1, #pendingRestore do
-    local item = pendingRestore[i]
-    if tickCount < item.at then
-      keep[#keep + 1] = item
-    elseif fills[item.key] == nil then
-      local cfg = hoverCfg()
-      if cfg ~= nil and cfg.on == true and hlKey == item.key and isDefined(hlEntity) and hlSlot ~= nil then
-        local entity = hlEntity
-        local slot = hlSlot
-        local direct = hlDirect
-        pcall(function()
-          if direct then
-            return QuickHackHighlight.ApplyDirect(entity, slot, true)
-          end
-          return QuickHackHighlight.Apply(entity, slot, true)
-        end)
-      end
-    end
-  end
-  pendingRestore = keep
-end
-
--- Stack-only cancel + add on the entity (no reveal toggle). Re-adding the same
--- entry would not re-apply (vanilla 103630-103637), so cancel first.
+-- Stack-only swap on the entity (no reveal toggle): add the entry with the new
+-- outline first, then remove the old one. The new entry is pushed last and
+-- ties on priority go to the later entry, so the entity never falls back to
+-- the outline-only entry in between.
 local function refill(entry, outline, reason)
   if not isDefined(entry.entity) then
     return
   end
   pcall(function()
-    QuickHackHighlight.ApplyFillStack(entry.entity, entry.fill, entry.outline, false)
     QuickHackHighlight.ApplyFillStack(entry.entity, entry.fill, outline, true)
+    QuickHackHighlight.ApplyFillStack(entry.entity, entry.fill, entry.outline, false)
   end)
   entry.outline = outline
-  entry.seen = hlTouch[entry.key] or 0
   if Dbg.on then
     print(string.format("QuickHack: highlight reassert reason=%s outline=%d", reason, outline))
   end
 end
 
-local function maintainFill(now, forceClear)
-  if forceClear then
-    for key in pairs(fills) do
-      clearFill(key, "menu")
-    end
+local function maintainFill(now)
+  if next(fills) == nil then
     return
   end
-  if next(fills) == nil and #pendingRestore == 0 then
-    return
-  end
-  processRestores()
   local cfg = hoverCfg()
   for key, entry in pairs(fills) do
     if not isDefined(entry.entity) then
@@ -1088,11 +1044,23 @@ local function maintainFill(now, forceClear)
       local want = shownOutline(key, cfg)
       if want ~= entry.outline then
         refill(entry, want, "outline-change")
-      elseif (hlTouch[key] or 0) > entry.seen then
-        refill(entry, want, "outline-wipe")
       end
     end
   end
+end
+
+-- Event-cancel the outline and every fill (menu/hidden clear, shutdown).
+local function clearHighlights(reason)
+  if hlEntity ~= nil then
+    setHighlight(nil, nil)
+  end
+  for key in pairs(fills) do
+    clearFill(key, reason)
+  end
+end
+
+function Target.clearHighlights(reason)
+  clearHighlights(reason or "shutdown")
 end
 
 function Target.onHackExecuted(command)
@@ -1140,7 +1108,6 @@ function Target.onHackExecuted(command)
     fill = fill,
     outline = outline,
     untilAt = fillClock + total,
-    seen = hlTouch[key] or 0,
   }
   if Dbg.on and color == 6 and not blueFillLogged then
     blueFillLogged = true
@@ -1169,12 +1136,10 @@ local function tickInner(dt)
     step = 0
   end
   fillClock = fillClock + step
-  tickCount = tickCount + 1
   if hidden() then
     nextFillAt = 0
     clearDisplay()
-    updateHighlight(now, false)
-    maintainFill(fillClock, true)
+    clearHighlights("menu")
     return
   end
 
@@ -1185,11 +1150,11 @@ local function tickInner(dt)
       seenFillErrors[msg] = true
       print("QuickHack: acquire failed: " .. msg)
     end
-    maintainFill(fillClock, false)
+    maintainFill(fillClock)
     return
   end
   pcall(updateHighlight, now, armed == true)
-  maintainFill(fillClock, false)
+  maintainFill(fillClock)
   if not armed then
     return
   end
