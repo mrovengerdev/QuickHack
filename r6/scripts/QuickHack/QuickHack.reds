@@ -335,7 +335,7 @@ public class QuickHackHighlight extends IScriptable {
   // ForceVisionAppearance only draws the border outside scanner mode.
   // Cancel must pass the same fill and outline slots that applied it.
   // sourceName is not the outline's QuickHackHover.
-  public final static func ApplyFill(target: ref<GameObject>, fill: Int32, outline: Int32, on: Bool) -> Bool {
+  public final static func ApplyFillStack(target: ref<GameObject>, fill: Int32, outline: Int32, on: Bool) -> Bool {
     let evt: ref<ForceVisionApperanceEvent>;
     let data: ref<FocusForcedHighlightData>;
     let hud: ref<HighlightInstance>;
@@ -344,9 +344,9 @@ public class QuickHackHighlight extends IScriptable {
     };
     hud = new HighlightInstance();
     if outline >= 1 && outline <= 7 {
-      hud.SetContext(HighlightContext.FULL, false, true, false);
+      hud.SetContext(HighlightContext.FULL, false, true, true);
     } else {
-      hud.SetContext(HighlightContext.FILL, false, true, false);
+      hud.SetContext(HighlightContext.FILL, false, true, true);
     };
     data = new FocusForcedHighlightData();
     data.sourceID = target.GetEntityID();
@@ -368,6 +368,16 @@ public class QuickHackHighlight extends IScriptable {
     evt.apply = on;
     evt.ignoreStackEvaluation = false;
     target.QueueEvent(evt);
+    return true;
+  }
+
+  // Fill event plus the reveal. Build 119: the HighlightInstance is instant
+  // (zero transitions) and the Lua side re-sends the stack entry when the
+  // outline code clears the shared native slot.
+  public final static func ApplyFill(target: ref<GameObject>, fill: Int32, outline: Int32, on: Bool) -> Bool {
+    if !QuickHackHighlight.ApplyFillStack(target, fill, outline, on) {
+      return false;
+    };
     GameObject.SendForceRevealObjectEvent(target, on, n"QuickHackFill");
     return true;
   }
