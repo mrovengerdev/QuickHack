@@ -19,6 +19,8 @@ local hlErrorPrinted = false
 local OUT_OF_SIGHT_GRACE = 1.0
 local nextAngleLog = 0
 local anchor = nil
+local lastGuardTag = nil
+local loggedKey = false
 
 local function entityIdKey(entity)
   if entity == nil then
@@ -370,9 +372,9 @@ end
 
 local HOVER_DEG = 2.0
 
--- Default (strict off) is exactly the build 103 acquisition rule. strict (opt-in
--- setting "Strict hover"): only the game's visible look-at counts; the looser
--- look-at queries and the near fallback are skipped. Returns entity, path tag.
+-- lookAtObject returns the game's look-at and a path tag (look-visible, then
+-- look-any, then look-wrap). strict skips the looser queries; callers pass false.
+-- The build 113 rule lives in hoveredNow, not here.
 local function lookAtObject(strict)
   local player = Game.GetPlayer()
   if not isDefined(player) then
@@ -443,19 +445,63 @@ local function hoverCfg()
   return Stream.hover()
 end
 
--- Returns the hovered entity and how it was found: "look" (the game's look-at
--- object, i.e. the crosshair is on it) or "near" (closest quickhack target
--- within HOVER_DEG of the crosshair, the older fallback).
+local function bodyAngle(entity)
+  if not isDefined(entity) then
+    return 999
+  end
+  local lift = 0.5
+  local kind = kindOf(entity)
+  if kind == "puppet" then
+    lift = 1.0
+  elseif kind == "vehicle" then
+    lift = 0.7
+  end
+  local player = Game.GetPlayer()
+  local ok, angle = pcall(function()
+    return QuickHackSticky.AngleTo(player, entity, lift)
+  end)
+  if ok and type(angle) == "number" then
+    return angle
+  end
+  return 999
+end
+
+-- Highlight off: build 103/112 loose path (look-visible, look-any, look-wrap,
+-- then the 2-degree near fallback). Highlight on (config enabled and an entity
+-- outlined): only look-visible acquires. A loose hit on the outlined entity is
+-- always a miss, including the near fallback (build 110 guard, extended).
 local function hoveredNow()
+  local cfg = hoverCfg()
+  local hlOn = cfg ~= nil and cfg.on == true and isDefined(hlEntity)
+  local function dropLoose(entity, path)
+    local onOutlined = isDefined(hlEntity) and sameEntity(entity, hlEntity)
+    if not onOutlined and not hlOn then
+      return false
+    end
+    if onOutlined then
+      local key = entityIdKey(entity) or ""
+      local tag = tostring(path) .. "|" .. key
+      if tag ~= lastGuardTag then
+        lastGuardTag = tag
+        print(string.format("QuickHack: guard dropped %s on highlighted target body=%.1f", tostring(path), bodyAngle(entity)))
+      end
+    end
+    return true
+  end
   local looked, path = lookAtObject(false)
   if isDefined(looked) then
-    return looked, path or "look"
+    if path == "look-visible" or not dropLoose(looked, path or "look") then
+      return looked, path or "look"
+    end
   end
-  if strict then
+  if hlOn then
     return nil, nil
   end
   local cross, angle = closestObject()
   if isDefined(cross) and type(angle) == "number" and angle <= HOVER_DEG then
+    if dropLoose(cross, "near") then
+      return nil, nil
+    end
     return cross, "near"
   end
   return nil, nil
@@ -584,6 +630,7 @@ local function setHighlight(entity, slot)
         QuickHackHighlight.Apply(old, oldSlot, false)
       end
     end)
+    print(string.format("QuickHack: highlight cancel %s", wasDirect and "direct" or "event"))
   end
   hlEntity = nil
   hlKey = nil
@@ -658,6 +705,36 @@ local function updateAnchor(entity, force)
   end
 end
 
+local function noteTarget(entity, path)
+  local key = nil
+  if isDefined(entity) then
+    key = entityIdKey(entity) or ""
+  end
+  if loggedKey == false then
+    loggedKey = key
+    if key == nil then
+      return
+    end
+  elseif key == loggedKey then
+    return
+  else
+    loggedKey = key
+  end
+  local cfg = hoverCfg()
+  local kind = "none"
+  local body = 999
+  local hlmatch = false
+  if isDefined(entity) then
+    kind = kindOf(entity) or "other"
+    body = bodyAngle(entity)
+    hlmatch = isDefined(hlEntity) and sameEntity(entity, hlEntity)
+  end
+  local hl = (cfg ~= nil and cfg.on == true) and 1 or 0
+  local method = (cfg ~= nil and cfg.method == 1) and "event" or "direct"
+  local sticky = (cfg ~= nil and cfg.stickyOn == true) and "on" or "off"
+  print(string.format("QuickHack: target %s path=%s body=%.1f hl=%d hlmatch=%s method=%s sticky=%s", kind, path or "none", body, hl, tostring(hlmatch), method, sticky))
+end
+
 local function acquire(entity, source)
   if not isDefined(entity) or sameEntity(entity, Game.GetPlayer()) or not accept(entity) then
     -- Not hovering a hackable target: keep the previous one while it is in
@@ -668,6 +745,7 @@ local function acquire(entity, source)
     if hoveredKey ~= nil or #commands > 0 then
       clearAll()
       anchor = nil
+      noteTarget(nil, "none")
     end
     outOfSightAt = nil
     return false
@@ -687,10 +765,11 @@ local function acquire(entity, source)
   end
   if showEntity(entity, key) then
     updateAnchor(entity, true)
-    print(string.format("QuickHack: target acquired %s via %s", kindOf(entity), tostring(source)))
+    noteTarget(entity, source)
     return true
   end
   clearAll()
+  noteTarget(nil, "none")
   return false
 end
 
